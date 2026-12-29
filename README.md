@@ -8,7 +8,7 @@
 
 用 Swift 编写的 macOS MCP 服务器。它通过系统自带的 `Matter.framework` 创建独立的 Matter fabric，在局域网内发现、配对和控制设备。
 
-[构建](#构建) · [接入 Codex](#接入-codex) · [用自然语言开关灯](#用自然语言开关灯) · [接入 ChatGPT](#接入-chatgpt) · [接入 Cursor](#接入-cursor) · [配对设备](#配对局域网设备) · [工具列表](#mcp-工具)
+[构建](#构建) · [接入 Codex](#接入-codex) · [用自然语言开关灯](#用自然语言开关灯) · [接入 Cursor](#接入-cursor) · [配对设备](#配对局域网设备) · [工具列表](#mcp-工具)
 
 ### 能做什么
 
@@ -74,47 +74,6 @@ enabled_tools = ["matter_status", "list_devices", "get_device", "set_on_off"]
 
 测试结束后，移除 `set_on_off` 并重启 Codex 即可恢复只读。若要单独测试调光，可加入 `set_level` 并重启，确认目标灯和端点后将亮度设为 127（约 50%），再用 `get_device` 回读。
 
-### 接入 ChatGPT
-
-本项目尚未完成 ChatGPT Secure MCP Tunnel 的真机端到端验证。
-
-ChatGPT 可通过 [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) 连接本机的 stdio 服务进行测试。Mac 主动建立出站连接，无需在路由器开放端口。操作期间请保持 Mac 唤醒并连接设备所在的局域网。
-
-> **连接前请检查权限。** 工具参数和结果会经 OpenAI 传输，即使最终回答省略了标识。隧道直接启动服务时会提供全部工具，包括配对、控制和移除节点。上面的 Codex 白名单不会应用到 ChatGPT。建议使用独立的测试环境。需要强制只读时，请先在服务端限制工具。
-
-1. 在 [OpenAI Platform 隧道设置](https://platform.openai.com/settings/organization/tunnels) 创建隧道并关联目标 ChatGPT 工作区，复制 `tunnel_id`。创建需要 Tunnels Read 和 Manage 权限，运行时使用仅具备 Tunnels Read 和 Use 权限的 API 密钥。
-2. [下载 macOS 版 tunnel-client](https://github.com/openai/tunnel-client/releases/latest)，将可执行文件加入 `PATH`，用 `tunnel-client --help` 确认安装。
-3. 在仓库根目录打开终端。替换下面的隧道 ID，运行后在隐藏输入提示处粘贴密钥并按回车。密钥只用于当前终端会话。
-
-```bash
-export TUNNEL_ID="tunnel_REPLACE_ME"
-{ printf 'Tunnel API key (hidden) > ' && IFS= read -rs CONTROL_PLANE_API_KEY </dev/tty && export CONTROL_PLANE_API_KEY; printf '\n'; }
-```
-
-首次使用时初始化配置。若项目路径包含空格，可将程序复制到不含空格的路径并相应调整 `--mcp-command`。
-
-```bash
-tunnel-client init \
-  --sample sample_mcp_stdio_local \
-  --profile matter-local \
-  --tunnel-id "$TUNNEL_ID" \
-  --mcp-command "$PWD/.build/release/swift-mcp-matter"
-```
-
-每次连接时先检查配置，检查通过后启动隧道并保持终端运行。
-
-```bash
-tunnel-client doctor --profile matter-local --explain
-tunnel-client run --profile matter-local
-```
-
-**在 ChatGPT 中添加插件**
-
-1. 打开 [ChatGPT Plugins](https://chatgpt.com/plugins)，选择 **+ → Add custom MCP server**，填写名称和说明。在 **Connection** 下选择 **Tunnel**，选择刚创建的隧道或填入 `tunnel_id`。按提示配置认证、阅读风险说明，再选择 **Create as a plugin**。
-2. 核对工具列表并安装插件。在新对话中输入 `@` 选择插件，发送上面的只读指令。以实际工具调用结果为准。测试完用 `Ctrl+C` 停止隧道，再运行 `unset CONTROL_PLANE_API_KEY`。
-
-如果没有 **Tunnel** 选项，请核对账号权限和工作区关联。如果找不到工具，请检查 `doctor` 输出、可执行文件路径和隧道进程。详见 [ChatGPT 插件测试指南](https://developers.openai.com/plugins/deploy/connect-chatgpt)。
-
 ### 接入 Cursor
 
 在 Cursor 的 MCP 配置中加入以下内容，并替换绝对路径。该示例会提供完整工具列表。
@@ -137,7 +96,7 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 
 1. 在原有平台打开配对窗口，生成临时配对码。以 Home Assistant 为例，打开目标 Matter 设备页，选择[共享设备](https://www.home-assistant.io/integrations/matter/#sharing-a-device-across-platforms)，再在弹窗中确认共享。
 2. 在可信的本地工具界面（如 [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) 的 stdio 模式）手动调用 `commission_device`，将配对码作为字符串填入 `payload`。上面的 Codex 只读配置未启用此工具。
-3. 调用 `list_devices` 查看结果。用返回的整数 `node_id` 调用 `get_device`，核对端点和状态。退出配对客户端后，再启动 Codex 或隧道。
+3. 调用 `list_devices` 查看结果。用返回的整数 `node_id` 调用 `get_device`，核对端点和状态。退出配对客户端后，再启动 Codex。
 
 首次配对时，已在局域网广播的设备可使用二维码内容或手动配对码。需要配置 Wi-Fi 时提供 `wifi_ssid` 和 `wifi_password`，Thread 首次入网时提供 `thread_dataset_hex`。请勿将这些凭据、配对码或原始工具输出粘贴到聊天或公开仓库中。
 
@@ -175,7 +134,7 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 
 A Swift MCP server for macOS. It uses Apple's `Matter.framework` to create its own Matter fabric and discover, commission and control devices on the LAN.
 
-[Build](#build) · [Codex](#connect-codex) · [Light control](#control-a-light-with-natural-language) · [ChatGPT](#connect-chatgpt) · [Cursor](#use-with-cursor) · [Commissioning](#commission-lan-devices) · [Tools](#mcp-tools)
+[Build](#build) · [Codex](#connect-codex) · [Light control](#control-a-light-with-natural-language) · [Cursor](#use-with-cursor) · [Commissioning](#commission-lan-devices) · [Tools](#mcp-tools)
 
 ### Features
 
@@ -241,47 +200,6 @@ Check that Codex called `set_on_off` on the same device and endpoint both times 
 
 Remove `set_on_off` and restart Codex to return to read-only access. To test dimming separately, add `set_level` and restart. Confirm the light and endpoint, request level 127 (about 50%), then verify with `get_device`.
 
-### Connect ChatGPT
-
-End-to-end device control through ChatGPT Secure MCP Tunnel remains unverified for this project.
-
-Use a [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) to test the local stdio server privately in ChatGPT. Your Mac opens an outbound connection, so no inbound router ports are needed. Keep it awake and on the same network as the devices.
-
-> **Review access before connecting.** Tool arguments and results pass through OpenAI even when the reply omits identifiers. A tunnel launching this server directly exposes all its tools, including commissioning, control and node removal. The Codex allowlist does not apply to ChatGPT. Use an isolated test setup. For enforced read-only access, restrict tools on the server first.
-
-1. Create a tunnel in [OpenAI Platform settings](https://platform.openai.com/settings/organization/tunnels), associate the intended ChatGPT workspace and copy the `tunnel_id`. Creation requires Tunnels Read and Manage. Use a restricted runtime API key with Tunnels Read and Use.
-2. [Download tunnel-client for macOS](https://github.com/openai/tunnel-client/releases/latest), put the executable on your `PATH` and check `tunnel-client --help`.
-3. In a terminal at the repository root, replace the tunnel ID below. Run the block and enter the key at the hidden prompt. This sets it for the current shell session.
-
-```bash
-export TUNNEL_ID="tunnel_REPLACE_ME"
-{ printf 'Tunnel API key (hidden) > ' && IFS= read -rs CONTROL_PLANE_API_KEY </dev/tty && export CONTROL_PLANE_API_KEY; printf '\n'; }
-```
-
-Initialize the profile once. If the project path contains spaces, you can copy the binary to a path without spaces and adjust `--mcp-command`.
-
-```bash
-tunnel-client init \
-  --sample sample_mcp_stdio_local \
-  --profile matter-local \
-  --tunnel-id "$TUNNEL_ID" \
-  --mcp-command "$PWD/.build/release/swift-mcp-matter"
-```
-
-Check the profile before each session. If the check passes, start the tunnel and leave it running.
-
-```bash
-tunnel-client doctor --profile matter-local --explain
-tunnel-client run --profile matter-local
-```
-
-**Add the plugin in ChatGPT**
-
-1. Go to [ChatGPT Plugins](https://chatgpt.com/plugins), select **+ → Add custom MCP server**, and enter a name and description. Under **Connection**, choose **Tunnel** and select the tunnel or enter its `tunnel_id`. Configure authentication, review the risk warning and select **Create as a plugin**.
-2. Review the discovered tools and install the plugin. In a new chat, type `@` to select it and try the read-only prompt above. Verify that the tools returned results. After testing, press `Ctrl+C` to stop the tunnel and run `unset CONTROL_PLANE_API_KEY`.
-
-If **Tunnel** is missing, check your permissions and workspace association. If tools are missing, check the `doctor` output, executable path and running tunnel process. See the [ChatGPT plugin testing guide](https://developers.openai.com/plugins/deploy/connect-chatgpt).
-
 ### Use with Cursor
 
 Add the following to your Cursor MCP configuration and replace the absolute path. This example exposes the full tool list.
@@ -304,7 +222,7 @@ Devices already in Home Assistant or Apple Home do not automatically appear in `
 
 1. Open a commissioning window in the existing platform to get a temporary pairing code. In Home Assistant, open the Matter device page, select [Share device](https://www.home-assistant.io/integrations/matter/#sharing-a-device-across-platforms) and confirm sharing in the dialog.
 2. In a trusted local tool interface such as [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) in stdio mode, manually call `commission_device` with the code as a string in `payload`. The read-only Codex example excludes this tool.
-3. Call `list_devices`, then pass the returned integer `node_id` to `get_device` to verify endpoints and state. Close the commissioning client before starting Codex or the tunnel.
+3. Call `list_devices`, then pass the returned integer `node_id` to `get_device` to verify endpoints and state. Close the commissioning client before starting Codex.
 
 For first-time commissioning, use the QR payload or manual code for devices already advertising on the LAN. Supply `wifi_ssid` and `wifi_password` if Wi-Fi setup is required, or `thread_dataset_hex` for initial Thread provisioning. Keep credentials, pairing codes and raw tool results out of chats and public repositories.
 
