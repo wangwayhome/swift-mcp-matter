@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>dev.swift-mcp-matter</string>
+	<key>CFBundleName</key>
+	<string>swift-mcp-matter</string>
+	<key>CFBundleVersion</key>
+	<string>0.1.0</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>swift-mcp-matter 需要访问局域网，以便发现和控制 Matter 设备。</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>swift-mcp-matter 需要蓝牙，以便配对尚未入网的 Matter 设备。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_matter._tcp</string>
+		<string>_matterc._udp</string>
+		<string>_matterd._udp</string>
+	</array>
+</dict>
+</plist>

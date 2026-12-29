@@ -1,0 +1,412 @@
+import Foundation
+import MCP
+
+enum MatterMCPServer {
+    static func run() async throws {
+        let controller = MatterController.shared
+        let server = Server(
+            name: "swift-mcp-matter",
+            version: "0.1.0",
+            instructions: """
+            这是运行在 Mac 上的 Matter 控制器。它会创建自己的 Matter fabric。
+            已加入 Apple Home 或其他生态的设备，需要先打开配对窗口，再用 commission_device 做 Multi-Admin 配对。
+            控制前先调用 list_devices 获取 node_id。门锁命令需要 confirm=true。
+            """
+        )
+
+        await registerTools(on: server, controller: controller)
+        Log.info("MCP server starting on stdio")
+        try await server.start(transport: StdioTransport())
+        try await server.waitUntilFinished()
+    }
+
+    private static func registerTools(on server: Server, controller: MatterController) async {
+        await server.addTool(
+            Tool(
+                name: "matter_status",
+                description: "查看本机 Matter 控制器、fabric 和已配对节点状态。",
+                inputSchema: emptySchema,
+                annotations: [.readOnly]
+            )
+        ) { _, _ in
+            try await jsonResult { try await controller.status() }
+        }
+
+        await server.addTool(
+            Tool(
+                name: "list_operational_devices",
+                description: "扫描局域网中已经入网、正在广播的 Matter 设备。这些设备要先打开配对窗口，才能加入本控制器。",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "seconds": [
+                            "type": "number",
+                            "description": "扫描时长，默认 5 秒，最大 20 秒",
+                        ],
+                    ],
+                ],
+                annotations: [.readOnly]
+            )
+        ) { args, _ in
+            let seconds = args.double("seconds") ?? 5
+            return try await jsonResult { try await controller.listOperational(seconds: seconds) }
+        }
+
+        await server.addTool(
+            Tool(
+                name: "list_commissionable_devices",
+                description: "扫描局域网中处于配对模式的 Matter 设备。已入网设备需要先打开配对窗口。",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "seconds": [
+                            "type": "number",
+                            "description": "扫描时长，默认 5 秒，最大 20 秒",
+                        ],
+                    ],
+                ],
+                annotations: [.readOnly]
+            )
+        ) { args, _ in
+            let seconds = args.double("seconds") ?? 5
+            return try await jsonResult { try await controller.listCommissionable(seconds: seconds) }
+        }
+
+        await server.addTool(
+            Tool(
+                name: "commission_device",
+                description: "用二维码内容（MT:...）或手动配对码，把 Matter 设备加入本控制器的 fabric。已在其他生态中的设备请先打开配对窗口。",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "payload": [
+                            "type": "string",
+                            "description": "Matter 二维码内容或手动配对码",
+                        ],
+                        "name": [
+                            "type": "string",
+                            "description": "本地备注名，可选",
+                        ],
+                        "wifi_ssid": [
+                            "type": "string",
+                            "description": "首次配网时的 Wi-Fi 名称，可选",
+                        ],
+                        "wifi_password": [
+                            "type": "string",
+                            "description": "首次配网时的 Wi-Fi 密码，可选",
+                        ],
+                        "thread_dataset_hex": [
+                            "type": "string",
+                            "description": "首次 Thread 配网时的 operational dataset 十六进制，可选",
+                        ],
+                    ],
+                    "required": ["payload"],
+                ]
+            )
+        ) { args, _ in
+            guard let payload = args.string("payload") else {
+                return .error("缺少 payload")
+            }
+            return try await jsonResult {
+                try await controller.commission(
+                    payload: payload,
+                    name: args.string("name"),
+                    wifiSSID: args.string("wifi_ssid"),
+                    wifiPassword: args.string("wifi_password"),
+                    threadDatasetHex: args.string("thread_dataset_hex")
+                )
+            }
+        }
+
+        await server.addTool(
+            Tool(
+                name: "list_devices",
+                description: "列出已加入本控制器 fabric 的 Matter 设备，并读取开关、亮度、颜色等状态。",
+                inputSchema: emptySchema,
+                annotations: [.readOnly]
+            )
+        ) { _, _ in
+            try await jsonResult { try await controller.listDevices() }
+        }
+
+        await server.addTool(
+            Tool(
+                name: "get_device",
+                description: "读取单个已配对 Matter 设备的详细信息和各 endpoint 状态。",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "node_id": ["type": "integer", "description": "commission 后得到的 node_id"],
+                    ],
+                    "required": ["node_id"],
+                ],
+                annotations: [.readOnly]
+            )
+        ) { args, _ in
+            guard let nodeID = args.uint64("node_id") else {
+                return .error("缺少 node_id")
+            }
+            return try await jsonResult { try await controller.inspectDevice(nodeID: nodeID) }
+        }
+
+        await server.addTool(
+            Tool(
+                name: "set_on_off",
+                description: "打开、关闭或切换灯、插座等 On/Off 设备。",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "node_id": ["type": "integer"],
+                        "endpoint": ["type": "integer", "description": "可选，默认自动选择支持 On/Off 的 endpoint"],
+                        "action": ["type": "string", "enum": ["on", "off", "toggle"]],
+                    ],
+                    "required": ["node_id", "action"],
+                ]
+            )
+        ) { args, _ in
+            guard let nodeID = args.uint64("node_id"), let action = args.string("action") else {
+                return .error("缺少 node_id 或 action")
+            }
+            return try await jsonResult {
+                try await controller.setOnOff(nodeID: nodeID, endpoint: args.uint16("endpoint"), action: action)
+            }
+        }
+
+        await server.addTool(
+            Tool(
+                name: "set_level",
+                description: "设置支持 Level Control 的灯或插座亮度，范围 0-254。",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "node_id": ["type": "integer"],
+                        "endpoint": ["type": "integer"],
+                        "level": ["type": "integer", "minimum": 0, "maximum": 254],
+                        "transition_time": ["type": "integer", "description": "过渡时间，单位 1/10 秒，默认 0"],
+                    ],
+                    "required": ["node_id", "level"],
+                ]
+            )
+        ) { args, _ in
+            guard let nodeID = args.uint64("node_id"), let level = args.uint8("level") else {
+                return .error("缺少 node_id 或 level")
+            }
+            return try await jsonResult {
+                try await controller.setLevel(
+                    nodeID: nodeID,
+                    endpoint: args.uint16("endpoint"),
+                    level: level,
+                    transitionTime: args.uint16("transition_time")
+                )
+            }
+        }
+
+        await server.addTool(
+            Tool(
+                name: "set_color",
+                description: "设置彩灯颜色。可传 hue(0-254)+saturation(0-254)，或 color_temperature_mireds。",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "node_id": ["type": "integer"],
+                        "endpoint": ["type": "integer"],
+                        "hue": ["type": "integer", "minimum": 0, "maximum": 254],
+                        "saturation": ["type": "integer", "minimum": 0, "maximum": 254],
+                        "color_temperature_mireds": ["type": "integer"],
+                    ],
+                    "required": ["node_id"],
+                ]
+            )
+        ) { args, _ in
+            guard let nodeID = args.uint64("node_id") else {
+                return .error("缺少 node_id")
+            }
+            return try await jsonResult {
+                try await controller.setColor(
+                    nodeID: nodeID,
+                    endpoint: args.uint16("endpoint"),
+                    hue: args.uint8("hue"),
+                    saturation: args.uint8("saturation"),
+                    colorTemperatureMireds: args.uint16("color_temperature_mireds")
+                )
+            }
+        }
+
+        await server.addTool(
+            Tool(
+                name: "read_attribute",
+                description: "读取任意 Matter 属性。cluster_id 和 attribute_id 使用十进制整数。",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "node_id": ["type": "integer"],
+                        "endpoint": ["type": "integer"],
+                        "cluster_id": ["type": "integer"],
+                        "attribute_id": ["type": "integer"],
+                    ],
+                    "required": ["node_id", "endpoint", "cluster_id", "attribute_id"],
+                ],
+                annotations: [.readOnly]
+            )
+        ) { args, _ in
+            guard
+                let nodeID = args.uint64("node_id"),
+                let endpoint = args.uint16("endpoint"),
+                let clusterID = args.uint32("cluster_id"),
+                let attributeID = args.uint32("attribute_id")
+            else {
+                return .error("缺少 node_id、endpoint、cluster_id 或 attribute_id")
+            }
+            return try await jsonResult {
+                try await controller.readAttribute(
+                    nodeID: nodeID,
+                    endpoint: endpoint,
+                    clusterID: clusterID,
+                    attributeID: attributeID
+                )
+            }
+        }
+
+        await server.addTool(
+            Tool(
+                name: "invoke_command",
+                description: "调用任意 Matter 命令。command_fields 为 JSON 对象，键是字段编号。门锁 cluster 0x0101 需要 confirm=true。",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "node_id": ["type": "integer"],
+                        "endpoint": ["type": "integer"],
+                        "cluster_id": ["type": "integer"],
+                        "command_id": ["type": "integer"],
+                        "command_fields": ["type": "string", "description": "JSON 对象字符串，例如 {\"0\": 1}"],
+                        "confirm": ["type": "boolean", "description": "门锁等敏感操作需要设为 true"],
+                    ],
+                    "required": ["node_id", "endpoint", "cluster_id", "command_id"],
+                ],
+                annotations: [.destructive]
+            )
+        ) { args, _ in
+            guard
+                let nodeID = args.uint64("node_id"),
+                let endpoint = args.uint16("endpoint"),
+                let clusterID = args.uint32("cluster_id"),
+                let commandID = args.uint32("command_id")
+            else {
+                return .error("缺少 node_id、endpoint、cluster_id 或 command_id")
+            }
+            return try await jsonResult {
+                try await controller.invokeCommand(
+                    nodeID: nodeID,
+                    endpoint: endpoint,
+                    clusterID: clusterID,
+                    commandID: commandID,
+                    commandFieldsJSON: args.string("command_fields"),
+                    confirm: args.bool("confirm") ?? false
+                )
+            }
+        }
+
+        await server.addTool(
+            Tool(
+                name: "open_commissioning_window",
+                description: "在已配对设备上打开配对窗口，便于再分享给 Apple Home 或其他 Matter 控制器。",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "node_id": ["type": "integer"],
+                        "duration": ["type": "integer", "description": "窗口打开秒数，默认 180"],
+                    ],
+                    "required": ["node_id"],
+                ]
+            )
+        ) { args, _ in
+            guard let nodeID = args.uint64("node_id") else {
+                return .error("缺少 node_id")
+            }
+            let duration = args.uint16("duration") ?? 180
+            return try await jsonResult {
+                try await controller.openCommissioningWindow(nodeID: nodeID, duration: duration)
+            }
+        }
+
+        await server.addTool(
+            Tool(
+                name: "forget_device",
+                description: "让本控制器忘记某个 node。不会自动恢复设备出厂设置。",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "node_id": ["type": "integer"],
+                    ],
+                    "required": ["node_id"],
+                ],
+                annotations: [.destructive]
+            )
+        ) { args, _ in
+            guard let nodeID = args.uint64("node_id") else {
+                return .error("缺少 node_id")
+            }
+            return try await jsonResult { try await controller.forgetDevice(nodeID: nodeID) }
+        }
+    }
+
+    private static var emptySchema: Value {
+        [
+            "type": "object",
+            "properties": [:],
+        ]
+    }
+
+    private static func jsonResult(_ body: () async throws -> String) async throws -> CallTool.Result {
+        do {
+            return .text(try await body())
+        } catch {
+            return .error(error.localizedDescription)
+        }
+    }
+}
+
+private extension Dictionary where Key == String, Value == MCP.Value {
+    func string(_ key: String) -> String? {
+        self[key]?.stringValue
+    }
+
+    func bool(_ key: String) -> Bool? {
+        self[key]?.boolValue
+    }
+
+    func double(_ key: String) -> Double? {
+        if let value = self[key]?.doubleValue {
+            return value
+        }
+        if let value = self[key]?.intValue {
+            return Double(value)
+        }
+        return nil
+    }
+
+    func uint64(_ key: String) -> UInt64? {
+        if let value = self[key]?.intValue, value >= 0 {
+            return UInt64(value)
+        }
+        if let text = self[key]?.stringValue, let value = UInt64(text) {
+            return value
+        }
+        return nil
+    }
+
+    func uint32(_ key: String) -> UInt32? {
+        guard let value = uint64(key), value <= UInt32.max else { return nil }
+        return UInt32(value)
+    }
+
+    func uint16(_ key: String) -> UInt16? {
+        guard let value = uint64(key), value <= UInt16.max else { return nil }
+        return UInt16(value)
+    }
+
+    func uint8(_ key: String) -> UInt8? {
+        guard let value = uint64(key), value <= UInt8.max else { return nil }
+        return UInt8(value)
+    }
+}
