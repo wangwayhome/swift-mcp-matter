@@ -64,9 +64,9 @@ extension Server {
         let input = ToolInput(tool.inputSchema)
         tool.inputSchema = input.schema
         addTool(tool) { args, context in
-            do { try input.validate(args) }
-            catch { return .error(error.localizedDescription) }
-            return try await handler(args, context)
+            try await MCPOperationLog.shared.call(tool: definition.name, input: input, args: args) {
+                try await handler(args, context)
+            }
         }
     }
 }

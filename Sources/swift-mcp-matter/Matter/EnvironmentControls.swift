@@ -57,7 +57,7 @@ struct ClimateSetpoint {
 extension MatterController {
     func setCover(nodeID: UInt64, endpoint: UInt16?, action: String, openPercent: Int?) async throws -> String {
         let target = try CoverAction(action: action, openPercent: openPercent)
-        try beginWrite(nodeID)
+        try beginWrite(nodeID, .cover)
         defer { writes.remove(nodeID) }
         let ep = try await resolveEndpoint(nodeID: nodeID, preferred: endpoint, clusterID: 0x102)
         let device = try baseDevice(nodeID: nodeID)
@@ -90,7 +90,7 @@ extension MatterController {
 
     func setThermostat(nodeID: UInt64, endpoint: UInt16?, kind: String, celsius: Double) async throws -> String {
         let setting = try ClimateSetpoint(kind: kind, celsius: celsius)
-        try beginWrite(nodeID)
+        try beginWrite(nodeID, .thermostat)
         defer { writes.remove(nodeID) }
         let ep = try await resolveEndpoint(nodeID: nodeID, preferred: endpoint, clusterID: 0x201)
         let device = try baseDevice(nodeID: nodeID)
@@ -103,7 +103,7 @@ extension MatterController {
 
     func setFan(nodeID: UInt64, endpoint: UInt16?, percent: Int) async throws -> String {
         guard (0...100).contains(percent) else { throw MatterError.invalidArgument("风速百分比必须为 0–100") }
-        try beginWrite(nodeID)
+        try beginWrite(nodeID, .fan)
         defer { writes.remove(nodeID) }
         let ep = try await resolveEndpoint(nodeID: nodeID, preferred: endpoint, clusterID: 0x202)
         return try await writeSetting(nodeID, .init(ep, 0x202, 2), percent, signed: false)

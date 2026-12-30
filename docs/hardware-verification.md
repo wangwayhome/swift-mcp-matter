@@ -1,8 +1,27 @@
-# Matter Desk 0.5.0 验收记录
+# Matter Desk 验收记录
 
 环境为 Apple Silicon、macOS 27.3、Swift 6.4.4。表中仅列测试范围和汇总结果。现场配置、原始诊断和逐设备报告保留在本地。
 
-## 验收结果
+## 1.0.0 验收
+
+1.0.0 阶段在既有配对上做只读验证。设备设置和配对关系保持不变。以下统计只描述本次测试窗口。
+
+| 项目 | 结果与范围 |
+| --- | --- |
+| 工具和自动化 | 32 个 MCP 工具的定义通过校验。Debug 和 Release 各通过 69 项 Swift 测试，另有 9 项离线 Python 测试 |
+| 多设备稳定性 | 桌面预览版 5 台设备，每轮完成后间隔 30 秒，共 40 轮。用时 19 分 59 秒，200 次全部通过，单次最大耗时 1,239 ms。按逐轮报告独立复算 P50 和 P95 |
+| 独立进程 | 解压后运行独立 CLI，5 台设备、28 项只读检查通过。另一次三轮短测 15 次通过，桌面重启后找回两种运行方式的报告 |
+| 交付版共享模式 | 5 台设备再次通过 28 项只读检查，能力与独立进程结果一致。每轮结束后间隔 15 秒，20 轮用时 4 分 59 秒，100 次全部通过，未观察到超时或拓扑变化。逐台复算 P50、P95 及峰值一致 |
+| 测试归属 | 非发起会话不能停止采样。主动停止保存了已完成的部分。发起客户端离开后，桌面端继续完成了两轮共 10 次采样 |
+| 能力基线 | 5 台均保存并重载了完整基线。12 个端点、86 个集群、890 个属性和 212 个命令与 Inspector 一致。逐台重读无变化。离线修改样本后检测出两处变化、一处待核实，拒绝了不同型号 |
+| HA 对照 | 各使用一份灯具和温湿度设备的单设备诊断文件。灯具对照的 16 个字段在桌面与 MCP 结果一致。现场也观察到诊断缓存与实时页面数值不同 |
+| 会话隔离 | 在保持原订阅期间加入 9 个短会话，其中 3 个中断。原会话随后继续收到自然变化，游标无缺口 |
+| 分级权限 | 用隔离存储与并发调用测试核对 10 条写入路径、旧记录兼容和本机只读优先级。真机只检查权限显示与预览，未向负载发送试探控制 |
+| 交付包 | Apple Silicon 本机签名与 SHA-256 检查通过，解压后核对文件清单。未做公证。离线交互报告用真实数据检查统计和字段范围，浏览器交互使用模拟超时、恢复样本 |
+
+没有执行固件更新、现场断网或断电。单次成功不能证明未来可用性。能力清单差异不代表某项命令可以实际执行，诊断缓存差异也不能单独证明多平台同步异常。参阅[验收中心](lab.md)了解采样、报告和对照规则。
+
+## 0.5.0 既有验收
 
 | 项目 | 结果与范围 |
 | --- | --- |
@@ -27,16 +46,18 @@
 ~~~bash
 swift test --disable-automatic-resolution
 swift test -c release --disable-automatic-resolution
+python3 -m unittest discover -s Tests/Scripts
 Scripts/build-app.sh release
 python3 Scripts/verify.py
-python3 Scripts/verify.py --live --controllers --report .build/solo-check.json
+python3 Scripts/verify.py --live --controllers --profiles --report .build/solo-check.json
 open ".build/release/Matter Desk.app"
 ~~~
 
 桌面应用显示「本机 MCP 已就绪」后执行以下命令。
 
 ~~~bash
-python3 Scripts/verify.py --multi --controllers --report .build/desk-check.json
+python3 Scripts/verify.py --multi --controllers --profiles --stability-rounds 3 --interval-seconds 5 --report .build/desk-check.json
+python3 Scripts/stability_report.py .build/desk-check.json .build/desk-check.html
 ~~~
 
 `--live` 调用只读工具核对设备、端点、能力和属性。`--controllers` 另查厂商分组与已占用的名额。`--multi` 检查并发订阅和会话隔离。报告中的序号按本次清单生成，不跨配对记录或控制器唯一。原始报告、临时配对码、凭据和 HA 导出文件应留在本机。

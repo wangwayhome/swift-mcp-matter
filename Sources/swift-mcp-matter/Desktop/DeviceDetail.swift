@@ -20,7 +20,8 @@ struct DeviceDetail: View {
                         if let room = record.room { Text("·  \(room)") }
                         Text("·  \(device?.networkName ?? "Matter")")
                         Label(record.readOnly == true ? "只读" : "可控制", systemImage: record.readOnly == true ? "lock" : "slider.horizontal.3")
-                    }.foregroundStyle(.secondary).font(.callout)
+                        Text("·  MCP \(record.effectiveMCPAccess.title)")
+                    }.foregroundStyle(.secondary).font(.callout).lineLimit(1)
                 }
                 Spacer()
                 Button("设备设置", systemImage: "gearshape") { model.editing = record }
@@ -29,6 +30,7 @@ struct DeviceDetail: View {
             Picker("详情", selection: $page) {
                 Text("状态").tag(0)
                 Text("能力").tag(1)
+                Text("基线对比").tag(4)
                 Text("动态").tag(2)
                 Text("验收").tag(3)
             }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 24).padding(.vertical, 18)
@@ -46,6 +48,7 @@ struct DeviceDetail: View {
                     }
                     switch page {
                     case 1: CapabilityPanel(model: model, id: id)
+                    case 4: ProfilePanel(model: model, node: id)
                     case 2: ActivityPanel(model: model, id: id)
                     case 3: ReportPanel(model: model, record: record)
                     default:

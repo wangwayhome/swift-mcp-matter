@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>稳定性验收 · Matter Desk</title>
+<style>
+:root{color-scheme:light;--ink:#142639;--low:#526779;--line:#dfe7ec;--blue:#1562c0;--green:#087650;--warm:#a64313}
+*{box-sizing:border-box}
+body{margin:0;background:#f2f6f9;color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1140px;margin:auto;padding:28px 36px}
+header,.flex,.brand,.chart-title,.key,.pill,.switcher{display:flex;align-items:center;gap:12px}
+header,.flex{justify-content:space-between}
+.brand{font-size:16px;font-weight:700;letter-spacing:.01em}
+.brand span{display:flex;gap:3px;align-items:center;justify-content:center;width:31px;height:31px;background:#164d9a;border-radius:10px}
+.brand i{display:block;width:3px;background:white;border-radius:4px}
+.brand i:first-child{height:9px}.brand i:nth-child(2){height:18px}.brand i:last-child{height:13px}
+h1,h2,p{margin:0}
+h1{font-size:32px;line-height:1.25;font-weight:700;letter-spacing:-.025em}
+h2{font-size:17px;font-weight:650}
+.hero{margin:29px 0 19px}
+.hero p{margin-top:8px}
+.pill{padding:4px 12px;border-radius:30px;font-size:13px;font-weight:600;color:var(--green);background:#def3e8}
+.pill::before{content:"";height:7px;width:7px;background:currentColor;border-radius:50%}
+.bad{color:var(--warm)}.pill.bad{background:#ffecdc}
+.low,footer,.key{color:var(--low);font-size:13px}
+button,select{font:inherit;color:inherit;background:white;border:1px solid #cedae4;border-radius:8px;padding:6px 12px;cursor:pointer}
+button:hover,select:hover{background:#eef6ff}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #85bdfd;outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+.panel{padding:20px 24px;border:1px solid var(--line);border-radius:16px;background:#fff;margin-top:16px;box-shadow:0 2px 5px #20304103}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:17px 0}
+.metrics>div{padding:0 24px;border-left:1px solid var(--line)}
+.metrics>div:first-child{border:none}
+.metrics strong{font-size:25px;line-height:1.4;display:block;font-weight:650}
+.metrics small{font-size:14px;color:var(--low);font-weight:500}
+.chart-title{gap:14px}
+.key{flex-wrap:wrap;gap:16px}
+.key span::before{content:"";display:inline-block;width:8px;height:8px;background:var(--blue);border-radius:2px;margin-right:6px}
+.key span:nth-child(2)::before{background:#d26b21}
+.key span:nth-child(3)::before{background:none;height:4px;border-top:2px dashed #648398;width:14px;border-radius:0}
+#plot{height:204px;margin:16px 0 6px;position:relative}
+svg{width:100%;height:100%;display:block;overflow:visible}
+svg text{font:12px -apple-system,BlinkMacSystemFont,sans-serif;fill:var(--low)}
+.track{stroke:#e9eef2}
+#detail{background:#f1f6fc;padding:11px 14px;border-radius:10px;display:flex;align-items:center;gap:16px;flex-wrap:wrap;min-height:46px}
+#detail b{color:#174f99}#detail em{font-style:normal;color:var(--low)}
+#round{accent-color:var(--blue);flex:1;min-width:90px;margin:0;cursor:pointer}
+.tablebox{overflow-x:auto;margin:10px -6px 0}
+table{width:100%;border-spacing:0;white-space:nowrap;text-align:right;min-width:650px}
+th,td{padding:10px 14px;border-bottom:1px solid #ecf0f3}
+th{font-weight:500;font-size:12px;color:var(--low)}
+th:first-child,td:first-child{text-align:left}
+tbody tr{cursor:pointer}tbody tr:hover{background:#f8fafc}
+tbody tr.active{background:#edf5ff;color:#144e99}
+tbody tr.active td:first-child{box-shadow:inset 3px 0 var(--blue)}
+tbody tr:last-child td{border-bottom:none}
+td button{font-weight:600;padding:0;background:none;border:0;color:#175da9}
+#issues{margin-top:16px;color:var(--warm)}
+details ul{max-height:195px;overflow:auto;padding-left:24px}
+footer{margin:20px 6px;line-height:1.8}
+@media(max-width:760px){
+ main{padding:18px 14px}.panel{padding:16px}.flex,.hero{align-items:flex-start;flex-wrap:wrap}
+ h1{font-size:27px}.hero{margin:22px 0 14px}.metrics{grid-template-columns:1fr 1fr;padding:0}
+ .metrics>div{padding:12px 16px}.metrics>div:nth-child(3){border-left:none}
+ .metrics>div:nth-child(-n+2){border-bottom:1px solid var(--line)}
+ .metrics strong{font-size:21px}.key{font-size:12px;gap:12px}
+ #detail{gap:7px 14px}#round{flex-basis:100%}#plot{height:184px}
+ .switcher .low,.chart-title .low{display:none}
+}
+@media print{
+ body{background:#fff}main{padding:0}button#print,input,.switcher .low{display:none}
+ .panel{break-inside:avoid;box-shadow:none}.tablebox{overflow:visible}
+ th,td{padding:7px 8px}details ul{max-height:none}#plot{height:165px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="brand"><span aria-hidden="true"><i></i><i></i><i></i></span>Matter Desk</div>
+  <div class="switcher"><span class="low">本地离线报告</span><button id="print">打印 / 存为 PDF</button></div>
+</header>
+<div class="hero">
+  <div class="chart-title"><h1>稳定性验收</h1><span class="pill" id="state"></span></div>
+  <p class="low" id="time"></p>
+</div>
+<section class="metrics panel" aria-label="汇总">
+ <div><p class="low">正常 / 已读取</p><strong id="good"></strong></div>
+ <div><p class="low">设备 / 计划轮次</p><strong id="plan"></strong></div>
+ <div><p class="low">异常采样</p><strong id="errors"></strong></div>
+ <div><p class="low">最长响应耗时</p><strong id="peak"></strong></div>
+</section>
+<section class="panel" aria-labelledby="trend">
+ <div class="flex">
+   <div class="chart-title"><h2 id="trend">读取耗时</h2><select id="device" aria-label="选择设备"></select><span class="low">毫秒</span></div>
+   <div class="key"><span>正常</span><span>异常</span><span id="rank">P95</span></div>
+ </div>
+ <div id="plot"><svg id="chart" role="img" aria-label="各轮设备读取耗时"></svg></div>
+ <div id="detail">
+   <b id="roundText"></b><em id="stamp"></em><span id="value"></span><span id="status"></span>
+   <input id="round" type="range" min="1" max="1" value="1" aria-label="查看轮次">
+   <button id="jump">查看峰值</button>
+ </div>
+</section>
+<section class="panel" aria-labelledby="tableHeader">
+ <div class="flex"><h2 id="tableHeader">逐台结果</h2><p class="low">选择一行切换上方图表，耗时单位为毫秒</p></div>
+ <div class="tablebox">
+  <table>
+   <thead><tr><th>设备</th><th>正常 / 已读</th><th>异常</th><th>恢复</th><th>属性变化</th><th>P50</th><th>P95</th><th>最大</th></tr></thead>
+   <tbody id="rows"></tbody>
+  </table>
+ </div>
+ <details id="issues" hidden><summary>异常明细</summary><ul id="problemList"></ul></details>
+</section>
+<footer>
+ <p>按设备序号展示，图表使用本地时区。未记录设备名称、节点号或传感器原值。</p>
+ <p>P50、P95 和最大耗时只统计收到响应的请求。恢复指读取失败后重新收到响应。属性变化仅比较相邻正常采样。</p>
+</footer>
+<noscript>请在支持本地 JavaScript 的浏览器中查看报告。</noscript>
+</main>
+<script>
+"use strict";
+const run=/*REPORT_DATA*/;
+const $=id=>document.getElementById(id);
+const labels={ok:"正常",timeout:"超时",readFailed:"读取失败",incomplete:"数据不全",topologyChanged:"拓扑变化"};
+const states={completed:run.passed?"全部通过":"存在异常",cancelled:"已停止",interrupted:"已中断",running:"采样中快照"};
+const date=t=>new Date(t*1000);
+const clock=t=>date(t).toLocaleTimeString("zh-CN",{hour12:false});
+const full=t=>date(t).toLocaleString("zh-CN",{hour12:false});
+const nameFor=d=>"设备 "+String(d.sample).padStart(2,"0");
+const device=$("device"), round=$("round"), chart=$("chart");
+let selected=0, index=0, bars=[], hit;
+$("print").onclick=()=>window.print();
+$("state").textContent=states[run.state];
+$("state").classList.toggle("bad",!run.passed);
+$("time").textContent=full(run.started)+(run.ended!==null?" 至 "+full(run.ended):"")+"　·　每轮结束后等待 "+run.interval+" 秒　·　计划 "+run.target+" 次";
+function metric(id,text,unit){
+ const label=document.createElement("small");
+ label.textContent=unit;
+ $(id).append(String(text)," ",label);
+}
+metric("good",run.good,"/ "+run.checked+" 次");
+metric("plan",run.devices.length,"台 / "+run.rounds+" 轮");
+metric("errors",run.checked-run.good,"次");
+$("errors").classList.toggle("bad",run.checked>run.good);
+const peaks=run.devices.map(d=>d.max_ms).filter(v=>v!==null);
+metric("peak",peaks.length?Math.max(...peaks):"—","ms");
+
+run.devices.forEach((d,k)=>{
+ const row=$("rows").insertRow(), button=document.createElement("button");
+ button.textContent=nameFor(d);
+ row.insertCell().appendChild(button);
+ row.onclick=()=>choose(k);
+ const exceptions=d.points.length-d.ok;
+ [d.ok+" / "+d.points.length,exceptions,d.recoveries,d.changed_values,d.p50_ms,d.p95_ms,d.max_ms].forEach((v,j)=>{
+   const cell=row.insertCell();
+   cell.textContent=v??"—";
+   if(j===1&&exceptions>0)cell.className="bad";
+ });
+ device.add(new Option(nameFor(d),String(k)));
+ d.points.forEach(([t,ms,state],i)=>{
+   if(state==="ok")return;
+   const item=document.createElement("li");
+   item.textContent=[nameFor(d),"第 "+(i+1)+" 轮",full(t),labels[state],ms+" ms"].join("　");
+   $("problemList").appendChild(item);
+   $("issues").hidden=false;
+ });
+});
+
+function svg(tag,attributes,text){
+ const element=document.createElementNS("http://www.w3.org/2000/svg",tag);
+ for(const [key,value] of Object.entries(attributes))element.setAttribute(key,value);
+ if(text!==undefined)element.textContent=text;
+ chart.appendChild(element);
+ return element;
+}
+function inspect(n){
+ const d=run.devices[selected],point=d.points[n];
+ if(!point)return;
+ if(bars[index])bars[index].setAttribute("opacity",".74");
+ index=n;
+ bars[index].setAttribute("opacity","1");
+ round.value=String(index+1);
+ const [t,ms,state,changes]=point;
+ $("roundText").textContent="第 "+(n+1)+" 轮";
+ $("stamp").textContent=clock(t);
+ $("value").textContent=ms+" ms";
+ $("status").textContent=labels[state]+(changes?" · "+changes+" 项变化":"");
+ $("status").className=state==="ok"?"":"bad";
+ round.setAttribute("aria-valuetext",$("roundText").textContent+"，"+ms+" 毫秒，"+labels[state]);
+}
+function draw(){
+ const d=run.devices[selected],points=d.points;
+ const width=$("plot").clientWidth,height=$("plot").clientHeight;
+ if(!width||!height)return;
+ chart.setAttribute("viewBox","0 0 "+width+" "+height);
+ chart.replaceChildren();
+ bars=[];hit=null;
+ $("rank").textContent="P95 "+(d.p95_ms===null?"—":d.p95_ms+" ms");
+ $("detail").hidden=points.length===0;
+ $("detail").style.display=points.length?"flex":"none";
+ if(!points.length){
+   svg("text",{x:width/2,y:height/2,"text-anchor":"middle"},"尚无已完成的采样");
+   return;
+ }
+ const top=10,bottom=height-27;
+ const maximum=Math.max(1,...points.map(p=>p[1]));
+ const order=Math.pow(10,Math.floor(Math.log10(maximum/4)));
+ const step=Math.max(1,Math.ceil(maximum/4/order)*order),max=step*4;
+ const left=String(max).length*8+9,right=width-10;
+ const y=v=>bottom-(v/max)*(bottom-top);
+ const stride=(right-left)/points.length,bar=Math.min(34,Math.max(.3,stride*.66));
+ const center=i=>left+(i+.5)*stride;
+ for(let i=0;i<=4;i++){
+   svg("line",{x1:left,x2:right,y1:y(step*i),y2:y(step*i),class:"track"});
+   svg("text",{x:left-8,y:y(step*i)+4,"text-anchor":"end"},step*i);
+ }
+ const skip=Math.ceil(points.length/Math.max(2,Math.floor((right-left)/45)));
+ points.forEach(([t,elapsed,state],i)=>{
+   const height=Math.max(2,bottom-y(elapsed));
+   bars.push(svg("rect",{x:center(i)-bar/2,y:bottom-height,width:bar,height:height,
+     rx:Math.min(3,bar/4),fill:state==="ok"?"#1562c0":"#d26b21",opacity:".74"}));
+   if(i%skip===0)svg("text",{x:center(i),y:bottom+20,"text-anchor":"middle"},i+1);
+ });
+ if(d.p95_ms!==null)svg("line",{x1:left,x2:right,y1:y(d.p95_ms),y2:y(d.p95_ms),stroke:"#648398","stroke-width":1.5,"stroke-dasharray":"5 5"});
+ hit={left:left,right:right,stride:stride,count:points.length};
+ inspect(Math.min(index,points.length-1));
+}
+function peakIndex(){
+ const points=run.devices[selected].points;
+ return points.reduce((best,p,i)=>p[1]>points[best][1]?i:best,0);
+}
+function choose(k){
+ selected=k;
+ device.value=String(k);
+ const points=run.devices[k].points;
+ round.max=String(Math.max(1,points.length));
+ round.disabled=points.length<2;
+ index=peakIndex();
+ Array.from($("rows").rows).forEach((row,i)=>{
+   row.classList.toggle("active",i===k);
+   row.querySelector("button").setAttribute("aria-pressed",i===k);
+ });
+ draw();
+}
+function pointer(event){
+ if(!hit)return;
+ const x=event.clientX-chart.getBoundingClientRect().left;
+ if(x>=hit.left&&x<=hit.right)inspect(Math.min(hit.count-1,Math.floor((x-hit.left)/hit.stride)));
+}
+chart.addEventListener("pointermove",pointer);
+chart.addEventListener("pointerdown",pointer);
+device.onchange=()=>choose(Number(device.value));
+round.oninput=()=>inspect(Number(round.value)-1);
+$("jump").onclick=()=>inspect(peakIndex());
+window.addEventListener("resize",draw);
+window.addEventListener("beforeprint",draw);
+window.addEventListener("afterprint",draw);
+choose(run.devices.reduce((best,d,i)=>(d.max_ms??-1)>(run.devices[best].max_ms??-1)?i:best,0));
+</script>
+</body>
+</html>

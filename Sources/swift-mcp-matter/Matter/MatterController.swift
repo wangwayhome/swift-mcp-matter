@@ -26,13 +26,19 @@ actor MatterController {
     }
 
     private var started = false
-    private var closing = false
+    private(set) var closing = false
     var history = VerificationHistory()
+    var stability = StabilityHistory()
+    var baselines = BaselineLibrary()
+    var stabilityTask: Task<Void, Never>?
+    var stabilityOwner: UUID?
 
     /// A normal quit must not interrupt a light restoration or an in-flight commissioning.
     func finish() async {
         closing = true
         bridge = nil
+        stabilityTask?.cancel()
+        await stabilityTask?.value
         while !writes.isEmpty || commissioningWaiter != nil {
             await Task.detached { try? await Task.sleep(for: .milliseconds(100)) }.value
         }
@@ -95,13 +101,16 @@ actor MatterController {
         self.storage = storage
         self.keypair = keypair
         self.controller = controller
+        stability.open(PrivateLabFiles(root: store.rootURL))
+        baselines.open(PrivateLabFiles(root: store.rootURL))
         self.started = true
     }
 
-    func customize(_ id: UInt64, name: String, room: String, readOnly: Bool) throws {
+    func customize(_ id: UInt64, name: String, room: String, readOnly: Bool, mcpAccess: MCPAccess) throws {
+        guard MCPInvocation.tool == nil else { throw MatterError.invalidArgument("请在本机桌面端修改设备设置") }
         try startIfNeeded()
         guard !writes.contains(id) else { throw MatterError.underlying("设备正在执行操作，请稍后修改") }
-        try requireStore().updateDevice(nodeID: id, name: name, room: room, readOnly: readOnly)
+        try requireStore().updateDevice(nodeID: id, name: name, room: room, readOnly: readOnly, mcpAccess: mcpAccess)
     }
 
     func records() throws -> [DeviceRecord] {
@@ -125,6 +134,7 @@ actor MatterController {
             "controller_node_id": controller.controllerNodeID ?? record.controllerNodeID,
             "storage_path": store.rootURL.path,
             "commissioned_nodes": store.knownNodeIDs(),
+            "mcp_access_counts": Dictionary(grouping: record.devices, by: { $0.effectiveMCPAccess.rawValue }).mapValues(\.count),
             "stored_nodes": (controller.nodesWithStoredData).map(\.uint64Value),
         ] as [String: Any])
     }
@@ -219,6 +229,7 @@ actor MatterController {
                 "node_id": commissionedID,
                 "attestation": waiter.attestation,
                 "read_only": readOnly,
+                "mcp_access": (readOnly ? MCPAccess.readOnly : .control).rawValue,
                 "name": name as Any,
             ]
             if !readOnly {
@@ -270,6 +281,7 @@ actor MatterController {
         do { return try await inspectDeviceObject(nodeID: record.nodeID) }
         catch {
             return ["node_id": record.nodeID, "name": record.name as Any, "read_only": record.readOnly ?? false,
+                    "mcp_access": record.effectiveMCPAccess.rawValue,
                     "reachable": false, "endpoints": [], "error": error.localizedDescription]
         }
     }
@@ -282,7 +294,7 @@ actor MatterController {
     }
 
     func setOnOff(nodeID: UInt64, endpoint: UInt16?, action: String) async throws -> String {
-        try beginWrite(nodeID)
+        try beginWrite(nodeID, .power)
         defer { writes.remove(nodeID) }
         let target: Bool?
         switch action.lowercased() {
@@ -307,7 +319,7 @@ actor MatterController {
         guard level <= 254, transitionTime != UInt16.max else {
             throw MatterError.invalidArgument("亮度应为 0–254，过渡时间应为 0–65534")
         }
-        try beginWrite(nodeID)
+        try beginWrite(nodeID, .level)
         defer { writes.remove(nodeID) }
         let ep = try await resolveEndpoint(nodeID: nodeID, preferred: endpoint, clusterID: 8)
         let device = try baseDevice(nodeID: nodeID)
@@ -326,7 +338,7 @@ actor MatterController {
         } else if (hue ?? 255) > 254 || (saturation ?? 255) > 254 {
             throw MatterError.invalidArgument("色相和饱和度需同时提供，范围为 0–254")
         }
-        try beginWrite(nodeID)
+        try beginWrite(nodeID, .color)
         defer { writes.remove(nodeID) }
         let before = try await snapshot(nodeID)
         let ep = try before.resolve(0x300, preferred: endpoint)
@@ -385,7 +397,7 @@ actor MatterController {
         commandFieldsJSON: String?,
         confirm: Bool
     ) async throws -> String {
-        try beginWrite(nodeID)
+        try beginWrite(nodeID, .invoke)
         defer { writes.remove(nodeID) }
         try CommandPolicy.validate(cluster: clusterID, command: commandID, confirmed: confirm)
         let device = try baseDevice(nodeID: nodeID)
@@ -415,7 +427,7 @@ actor MatterController {
     }
 
     func openCommissioningWindow(nodeID: UInt64, duration: UInt16) async throws -> String {
-        try beginWrite(nodeID)
+        try beginWrite(nodeID, .share)
         defer { writes.remove(nodeID) }
         guard (180...900).contains(duration) else { throw MatterError.invalidArgument("配对窗口应为 180–900 秒") }
         let device = try baseDevice(nodeID: nodeID)
@@ -442,12 +454,18 @@ actor MatterController {
     }
 
     func forgetDevice(nodeID: UInt64) throws -> String {
-        try beginWrite(nodeID)
+        try beginWrite(nodeID, .forget)
         defer { writes.remove(nodeID) }
+        guard stabilityTask == nil || stability.current?.plan.nodes.contains(nodeID) != true else {
+            throw MatterError.underlying("请先停止包含此设备的稳定性测试")
+        }
         let store = try requireStore()
         let controller = try requireController()
         try store.forgetDevice(nodeID: nodeID)
         history.remove(nodeID)
+        do { try baselines.remove(nil, node: nodeID) }
+        catch { Log.error("移除设备后的历史基线清理失败") }
+        stability.remove(node: nodeID)
         watches.removeValue(forKey: nodeID)?.stop()
         listeners[nodeID] = nil
         controller.forgetDevice(withNodeID: NSNumber(value: nodeID))
@@ -458,21 +476,19 @@ actor MatterController {
         ] as [String: Any])
     }
 
-    func beginWrite(_ nodeID: UInt64) throws {
+    func beginWrite(_ nodeID: UInt64, _ operation: DeviceWrite) throws {
         guard !closing else { throw MatterError.notStarted }
         try Task.checkCancellation()
-        try authorizeWrite(nodeID)
+        try authorizeWrite(nodeID, operation)
         guard writes.insert(nodeID).inserted else { throw MatterError.underlying("此设备正在执行其他操作，请稍后再试") }
     }
 
-    func authorizeWrite(_ nodeID: UInt64) throws {
+    func authorizeWrite(_ nodeID: UInt64, _ operation: DeviceWrite? = nil) throws {
         try startIfNeeded()
         guard let record = try requireStore().snapshot.devices.first(where: { $0.nodeID == nodeID }) else {
             throw MatterError.deviceNotFound(nodeID)
         }
-        if record.readOnly == true {
-            throw MatterError.underlying("设备处于只读模式，未发送命令。请在 Matter Desk 里修改权限。")
-        }
+        try record.authorize(operation)
     }
 
     func baseDevice(nodeID: UInt64) throws -> MTRBaseDevice {

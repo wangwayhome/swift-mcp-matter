@@ -4,6 +4,9 @@ import Foundation
 struct HomeAssistantSnapshot: Identifiable, Sendable {
     let id = UUID()
     let available: Bool?
+    let vendorID: UInt16?
+    let productID: UInt16?
+    let firmware: String?
     let endpoints: [EndpointSummary]
     let warnings: [String]
 
@@ -30,6 +33,13 @@ struct HomeAssistantSnapshot: Identifiable, Sendable {
         }
         // Keep only numeric descriptors and normalized readings. Do not retain the file,
         // names, fabric data, serial numbers, addresses, network credentials or logs.
+        func identifier(_ path: String) -> UInt16? {
+            guard let number = attributes[path] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            return UInt16(exactly: number)
+        }
+        vendorID = identifier("0/40/2")
+        productID = identifier("0/40/4")
+        firmware = HAReference.version(attributes["0/40/10"] as? String)
         var values = AttributeValues()
         for (path, value) in attributes {
             let parts = path.split(separator: "/", omittingEmptySubsequences: false)
@@ -49,7 +59,9 @@ struct HomeAssistantSnapshot: Identifiable, Sendable {
                     return n
                 }
                 values.data[key] = numbers
-            } else if MeasurementSpec.find(key) != nil {
+            } else if let spec = MeasurementSpec.find(key) {
+                if let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID(),
+                   !spec.isBoolean { continue }
                 values.data[key] = value
             }
         }

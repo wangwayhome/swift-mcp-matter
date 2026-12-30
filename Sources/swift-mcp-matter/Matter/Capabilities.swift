@@ -93,12 +93,12 @@ extension MatterController {
         let matches = s.endpoints.filter { $0.clusters.contains(cluster) }.map(\.id)
         let selected = try? s.resolve(cluster, preferred: endpoint)
         var reasons: [String] = []
-        if s.record.readOnly == true { reasons.append("read_only") }
+        if let reason = s.record.previewBlocker(cluster) { reasons.append(reason) }
         do { _ = try s.resolve(cluster, preferred: endpoint) } catch { reasons.append(error.localizedDescription) }
         return try MatterJSON.stringify([
             "node_id": id, "cluster_id": cluster, "name": MatterNames.cluster(cluster),
             "matching_endpoints": matches, "selected_endpoint": selected as Any, "blockers": reasons,
-            "sent": false,
+            "sent": false, "mcp_access": s.record.effectiveMCPAccess.rawValue,
         ] as [String: Any])
     }
 }

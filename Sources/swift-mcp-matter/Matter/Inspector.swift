@@ -54,6 +54,7 @@ struct DeviceSnapshot: Identifiable, Sendable {
             "node_label": nodeLabel as Any, "firmware": firmware as Any, "hardware": hardware as Any,
             "vendor_id": vendorID as Any, "product_id": productID as Any, "room": record.room as Any,
             "reachable": true, "attestation": record.attestation ?? "unknown", "read_only": record.readOnly ?? false,
+            "mcp_access": record.effectiveMCPAccess.rawValue,
             "local_fabric_label": localFabricLabel as Any, "read_ms": latencyMS, "read_at": date, "warnings": warnings, "endpoints": endpoints.map(\.json),
         ]
     }

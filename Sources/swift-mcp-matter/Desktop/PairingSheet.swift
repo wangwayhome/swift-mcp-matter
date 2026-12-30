@@ -30,6 +30,10 @@ struct PairingSheet: View {
             Button("从二维码图片读取…", systemImage: "qrcode.viewfinder") { loadImage() }
             Divider()
             Toggle("只读设备，禁止控制和再次共享", isOn: $readOnly)
+            if !readOnly {
+                Text("桌面可控制，MCP 默认允许日常控制。配对后可在「设备设置」单独调整。")
+                    .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
             Toggle("仅本次允许未通过认证的实验设备", isOn: $testMode)
             if testMode {
                 Text("设备身份可能未获验证。仅限自己确认过的可信测试样机。")

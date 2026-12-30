@@ -3,6 +3,10 @@ import SwiftUI
 // Use the SwiftUI property wrapper on toolchains without the State macro plugin.
 typealias ViewState<Value> = SwiftUI.State<Value>
 
+enum DeskPage: Hashable {
+    case overview, lab, operations, device(UInt64)
+}
+
 final class DeskDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task { @MainActor in
@@ -30,18 +34,19 @@ private struct DeskMenu: View {
     @ObservedObject var model: DeskModel
     @Environment(\.openWindow) private var openWindow
 
-    private func show(_ id: UInt64) {
-        model.selected = id
+    private func show(_ page: DeskPage) {
+        model.selected = page
         openWindow(id: "main")
         NSApp.activate()
     }
 
     var body: some View {
-        Button("打开 Matter Desk") { show(0) }
+        Button("打开 Matter Desk") { show(.overview) }
+        Button(model.stability.current?.state == .running ? "查看稳定性进度" : "验收中心") { show(DeskPage.lab) }
         Divider()
         ForEach(model.records) { record in
             Button {
-                show(record.id)
+                show(.device(record.id))
             } label: {
                 let device = model.devices[record.id]
                 let status = model.reachable(record.id) ? device?.summary ?? "在线" : "待确认"
@@ -67,7 +72,15 @@ private struct Dashboard: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $model.selected) {
-                Label("设备总览", systemImage: "square.grid.2x2").tag(UInt64(0))
+                Label("设备总览", systemImage: "square.grid.2x2").tag(DeskPage.overview)
+                HStack {
+                    Label("验收中心", systemImage: "waveform.path.ecg.rectangle")
+                    if model.stability.current?.state == .running {
+                        Spacer()
+                        Text("采样中").font(.caption).foregroundStyle(.secondary)
+                    }
+                }.tag(DeskPage.lab)
+                Label("MCP 调用记录", systemImage: "list.bullet.rectangle").tag(DeskPage.operations)
                 Section("本机设备") {
                     ForEach(filtered) { record in
                         HStack {
@@ -75,7 +88,7 @@ private struct Dashboard: View {
                                 .lineLimit(1)
                             Spacer()
                             StatusDot(online: model.reachable(record.id))
-                        }.tag(record.id).padding(.vertical, 3)
+                        }.tag(DeskPage.device(record.id)).padding(.vertical, 3)
                     }
                 }
             }
@@ -99,7 +112,11 @@ private struct Dashboard: View {
                     }
                 } else if !model.ready {
                     ProgressView("正在启动 Matter…")
-                } else if let record = model.records.first(where: { $0.id == model.selected }) {
+                } else if model.selected == DeskPage.lab {
+                    LabView(model: model)
+                } else if model.selected == DeskPage.operations {
+                    OperationsView(model: model)
+                } else if case .device(let id) = model.selected, let record = model.records.first(where: { $0.id == id }) {
                     DeviceDetail(model: model, record: record).id(record.id)
                 } else if model.records.isEmpty {
                     ContentUnavailableView {
@@ -132,7 +149,7 @@ private struct Dashboard: View {
         .onAppear { Task { await model.start() } }
         .sheet(isPresented: $model.pairing) {
             PairingSheet { id in
-                Task { await model.reload(); model.selected = id }
+                Task { await model.reload(); model.selected = .device(id) }
             }
         }
         .sheet(item: $model.offline) { snapshot in OfflinePanel(model: model, snapshot: snapshot) }

@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 
 enum AppVersion {
-    static let current = "0.5.0"
+    static let current = "1.0.0"
 }
 
 @main
@@ -19,6 +19,9 @@ enum SwiftMCPMatter {
                   swift-mcp-matter                      通过 stdio 启动 MCP
                   swift-mcp-matter --desktop            启动 Matter Desk
                   swift-mcp-matter --inspect-ha FILE    离线分析 HA 单设备诊断 JSON
+                  swift-mcp-matter --ha-reference FILE  为 compare_ha_snapshot 提取精简对照 JSON
+                  swift-mcp-matter --compare-profiles BEFORE AFTER
+                                                        离线比较两份能力清单 JSON
                   swift-mcp-matter --version            显示版本
                   swift-mcp-matter --help               显示帮助
 
@@ -29,11 +32,26 @@ enum SwiftMCPMatter {
             return
         }
         if args == ["--version"] { print(AppVersion.current); return }
-        if args.first == "--inspect-ha" {
+        if args.first == "--compare-profiles" {
             do {
-                guard args.count == 2 else { throw MatterError.invalidArgument("用法 swift-mcp-matter --inspect-ha FILE") }
+                guard args.count == 3 else {
+                    throw MatterError.invalidArgument("用法 swift-mcp-matter --compare-profiles BEFORE AFTER")
+                }
+                let before = try CapabilityProfile.load(URL(fileURLWithPath: args[1]))
+                let after = try CapabilityProfile.load(URL(fileURLWithPath: args[2]))
+                print(try MatterJSON.stringify(ProfileDiff(before, after).json))
+                return
+            } catch {
+                Log.error(error.localizedDescription)
+                Foundation.exit(1)
+            }
+        }
+        if args.first == "--inspect-ha" || args.first == "--ha-reference" {
+            do {
+                guard args.count == 2 else { throw MatterError.invalidArgument("用法 swift-mcp-matter \(args[0]) FILE") }
                 let summary = try HomeAssistantSnapshot.load(URL(fileURLWithPath: args[1]))
-                print(try MatterJSON.stringify(summary.json))
+                if args[0] == "--ha-reference" { print(try HAReference(summary).text) }
+                else { print(try MatterJSON.stringify(summary.json)) }
                 return
             } catch {
                 Log.error(error.localizedDescription)

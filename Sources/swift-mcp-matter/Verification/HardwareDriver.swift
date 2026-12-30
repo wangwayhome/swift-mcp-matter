@@ -3,7 +3,7 @@ import Matter
 
 extension MatterController {
     func lightTest(_ id: UInt64, endpoint: UInt16) async throws -> VerificationReport {
-        try beginWrite(id)
+        try beginWrite(id, .lightTest)
         defer { writes.remove(id) }
         let device = try await snapshot(id)
         guard let ep = device.endpoints.first(where: { $0.id == endpoint }) else {

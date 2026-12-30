@@ -46,10 +46,7 @@ struct VerificationReport: Identifiable, Sendable {
     }
 
     var markdown: String {
-        func escape(_ text: String) -> String {
-            text.replacingOccurrences(of: "|", with: "\\|").replacingOccurrences(of: "\n", with: " ")
-                .replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "<", with: "&lt;")
-        }
+        let escape = LabText.cell
         var lines = ["# Matter 验收报告", "", "设备　\(escape(name))", "",
                      "时间　\(ISO8601DateFormatter().string(from: started))", "",
                      "模式　\(mode == "light" ? "灯光实控" : "只读检查")", "", "结论　\(passed ? "通过" : "未通过")", ""]

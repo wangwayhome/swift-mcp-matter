@@ -16,6 +16,16 @@ struct DeviceGlyph: View {
 struct Overview: View {
     @ObservedObject var model: DeskModel
     @ViewState private var showControllers = false
+    @ViewState private var room: String?
+    @ViewState private var access: MCPAccess?
+    private var rooms: [String] {
+        Set(model.records.map { $0.room ?? "" }).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+    private var filtered: [DeviceRecord] {
+        model.records.filter { record in
+            (room == nil || (record.room ?? "") == room) && (access == nil || record.effectiveMCPAccess == access)
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -35,8 +45,32 @@ struct Overview: View {
                     Divider().padding(.horizontal, 5)
                     Label(model.trustCount == 0 ? "系统认证" : "\(model.trustCount) 个生产根证书", systemImage: "checkmark.shield")
                 }.foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 16) {
+                    if rooms != [""] {
+                        Picker("房间", selection: $room) {
+                            Text("全部房间").tag(String?.none)
+                            ForEach(rooms, id: \.self) { name in
+                                Text(name.isEmpty ? "未分配" : name).tag(Optional(name))
+                            }
+                        }.frame(maxWidth: 210)
+                    }
+                    Picker("MCP", selection: $access) {
+                        Text("全部权限").tag(MCPAccess?.none)
+                        ForEach(MCPAccess.allCases, id: \.self) { value in
+                            Text(value.title).tag(Optional(value))
+                        }
+                    }.frame(maxWidth: 167)
+                    Spacer()
+                    if room != nil || access != nil {
+                        Button("清除筛选") { room = nil; access = nil }
+                        Text("\(filtered.count) 台").foregroundStyle(.secondary)
+                    }
+                }.onChange(of: rooms) { _, next in
+                    if let room, !next.contains(room) { self.room = nil }
+                }
+                if filtered.isEmpty { ContentUnavailableView("没有匹配的设备", systemImage: "line.3.horizontal.decrease") }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 258), spacing: 16)], spacing: 16) {
-                    ForEach(model.records) { record in
+                    ForEach(filtered) { record in
                         DeviceCard(model: model, record: record)
                     }
                 }
@@ -59,7 +93,7 @@ private struct DeviceCard: View {
         let device = model.devices[id]
         let online = model.reachable(id)
         Button {
-            model.selected = id
+            model.selected = .device(id)
         } label: {
             Panel {
                 HStack(spacing: 12) {
@@ -81,7 +115,9 @@ private struct DeviceCard: View {
                     .foregroundStyle(online ? .primary : .secondary)
                 Divider()
                 HStack {
-                    Label(record.readOnly == true ? "只读" : "可控制", systemImage: record.readOnly == true ? "lock" : "slider.horizontal.3")
+                    Label(record.readOnly == true ? "只读" : "MCP \(record.effectiveMCPAccess.title)",
+                          systemImage: record.readOnly == true ? "lock" : "slider.horizontal.3")
+                        .help(record.readOnly == true ? "本机与 MCP 均只读" : "桌面可控制。\(record.effectiveMCPAccess.detail)")
                     if record.attestation == "unverified_test_device" {
                         Image(systemName: "exclamationmark.shield").foregroundStyle(.orange).help("实验设备，身份未验证")
                     }
@@ -111,6 +147,7 @@ struct DevicePreferences: View {
     @ViewState private var name = ""
     @ViewState private var room = ""
     @ViewState private var readOnly = true
+    @ViewState private var mcpAccess: MCPAccess = .readOnly
     @ViewState private var saving = false
 
     var body: some View {
@@ -124,10 +161,15 @@ struct DevicePreferences: View {
                 Text(message).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
             Toggle("只读设备", isOn: $readOnly)
-            Text(readOnly ? "本机应用和 MCP 只能读取这台设备的状态。其他控制器不受影响。" :
-                    "本机应用和 MCP 可以控制、共享和移除该设备。请确认该设备与负载可安全操作。")
+            if !readOnly {
+                Picker("MCP 客户端", selection: $mcpAccess) {
+                    ForEach(MCPAccess.allCases, id: \.self) { access in Text(access.title).tag(access) }
+                }.pickerStyle(.segmented)
+            }
+            Text(readOnly ? "本机应用和 MCP 都只读。其他控制器不受影响。" :
+                    "桌面端可控制。\(mcpAccess.detail)")
                 .font(.callout)
-                .foregroundStyle(readOnly ? Color.secondary : .orange)
+                .foregroundStyle(readOnly || mcpAccess != .full ? Color.secondary : .orange)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
@@ -135,19 +177,21 @@ struct DevicePreferences: View {
                 Button("保存") {
                     saving = true
                     Task {
-                        await model.save(record, name: name, room: room, readOnly: readOnly)
+                        await model.save(record, name: name, room: room, readOnly: readOnly,
+                                         mcpAccess: readOnly ? .readOnly : mcpAccess)
                         saving = false
                     }
                 }.keyboardShortcut(.defaultAction)
             }
         }
-        .padding(24).frame(width: 415)
+        .padding(24).frame(width: 460)
         .disabled(saving)
         .onAppear {
             model.settingsProblem = nil
             name = record.name ?? ""
             room = record.room ?? ""
             readOnly = record.readOnly ?? false
+            mcpAccess = record.effectiveMCPAccess
         }
     }
 }

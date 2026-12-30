@@ -6,7 +6,7 @@
 
 ## 中文
 
-**Matter Desk 0.5.0** 包含一个 macOS 桌面应用和 24 个 MCP 工具。两者共用系统 `Matter.framework` 和本机独立的 Fabric，在局域网内管理设备。
+**Matter Desk 1.0.0** 包含一个 macOS 桌面应用和 32 个 MCP 工具。两者共用系统 `Matter.framework` 和本机独立的 Fabric，在局域网内管理设备。
 
 [桌面端快速上手](docs/quick-start.md) · [真机验收与边界](docs/hardware-verification.md)
 
@@ -18,7 +18,8 @@
 - 用二维码内容或手动配对码做 commissioning / Multi-Admin 配对
 - 按端点查看设备类型、集群、属性、命令、固件、网络和控制器名额
 - 显示温湿度、占用、门磁、电池、功率和电能等读数，支持实时订阅与曲线
-- 控制开关、亮度、色温、色彩、窗帘、风机和温控器，支持逐台只读权限
+- 控制开关、亮度、色温、色彩、窗帘、风机和温控器，为每台设备单独设置桌面与 MCP 权限
+- 多设备定时采样，记录连接恢复、响应耗时及状态变化，在升级前后对比能力，核对 HA 诊断缓存
 - 执行只读验收和可恢复的灯光测试，导出 JSON 或 Markdown 报告
 - 读取 Matter 属性、调用集群命令
 - 打开配对窗口，把设备再分享给 Apple Home、Home Assistant 或其他控制器
@@ -47,13 +48,16 @@ printf '%s\n' "$PWD/.build/release/swift-mcp-matter"
 Scripts/build-app.sh release
 open ".build/release/Matter Desk.app"
 swift test --disable-automatic-resolution
+python3 -m unittest discover -s Tests/Scripts
 python3 Scripts/verify.py
-python3 Scripts/verify.py --multi --controllers --report .build/check.json
+python3 Scripts/verify.py --multi --controllers --profiles --report .build/check.json
 ~~~
 
-- `verify.py` 默认只检查协议和工具定义。`--live` 读取已配对设备并执行只读验收，`--multi` 还检查并发订阅隔离，`--controllers` 另查厂商授权统计。报告需使用新的路径。脚本不发送控制命令。
+- `verify.py` 默认只检查协议和工具定义。`--live` 读取已配对设备并执行只读验收，`--multi` 还检查并发订阅隔离，`--controllers` 另查厂商授权统计，`--profiles` 将能力清单与独立的 Inspector 读数逐项对比。可选 `--stability-rounds 3 --interval-seconds 5` 进行额外三轮采样并保留本机记录。报告需使用新的路径。脚本不发送控制命令。
 - 点击「设备总览 → 控制器总览」可一次核对各台设备的授权、剩余名额和本机所在分组。支持筛选已满设备和导出匿名序号表。列表数量与设备报告不符时，保留未核实状态。
-- 在应用中按 ⌘O，或执行 `.build/release/swift-mcp-matter --inspect-ha 设备诊断.json`，可离线查看 HA 导出的单台设备诊断。仅显示缓存快照，节点号不可用于本机控制。
+- 在应用中按 ⌘O，或执行 `.build/release/swift-mcp-matter --inspect-ha 设备诊断.json`，可离线查看 HA 导出的单台设备诊断。文件中的节点号不可用于本机控制。选择本机设备并点击「比对实时读数」才会发起网络读取，缓存差异无法证明当前异常。
+- 在「验收中心」查看稳定性曲线和历史报告。导出逐轮 JSON 后，运行 `python3 Scripts/stability_report.py run.json report.html` 即可离线查看交互图表、峰值和异常。在某台设备「基线对比」保存、导入或比较版本清单。`--compare-profiles before.json after.json` 可以离线对比。详见[验收中心使用说明](docs/lab.md)。
+- 设备的 `read_only` 会同时限制桌面与 MCP。取消只读后，桌面可控制，MCP 仍受 `mcp_access` 限制。`read_only` 仅查看，`control` 只允许六种 `set_*`，`full` 还允许原始命令、实控验收、共享和本机移除。新增可控配对默认 `control`，旧版可控记录保留 `full`，仅桌面可以修改。客户端工具白名单仍单独生效。
 - `Scripts/package.sh` 会在 `dist/` 生成当前架构的本机签名应用、命令行、使用说明、校验和与 ZIP。可以把新的输出目录作为第一个参数。更新应用后退出旧版本并重启。
 
 ### 接入 Codex
@@ -83,7 +87,7 @@ default_tools_approval_mode = "prompt"
 enabled_tools = ["matter_status", "list_devices", "get_device", "set_on_off"]
 ```
 
-`set_on_off` 也能控制插座等设备。请在桌面端「设备设置」中仅对目标灯取消只读，其他设备保留只读。请先选一盏当前关闭的灯，将“测试灯”换成 `list_devices` 返回的本地名称，然后逐条发送以下指令。
+`set_on_off` 也能控制插座等设备。请在桌面端「设备设置」中仅对目标灯取消只读，将 MCP 设为「日常控制」，其他设备保留只读。请先选一盏当前关闭的灯，将“测试灯”换成 `list_devices` 返回的本地名称，然后逐条发送以下指令。
 
 > 找到“测试灯”，确认它是灯具，且只有一个匹配的开关端点。如果目标不明确，先问我。如果灯已关闭，请打开它，再读取实际状态。
 
@@ -139,6 +143,14 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 | `watch_device` | 在当前会话开启设备订阅 |
 | `get_events` | 按 `after` 游标读取上报，检查 `gap` |
 | `stop_watch` | 停止当前会话的监听 |
+| `start_stability_test` | 指定节点或 `all_devices=true` 开始只读采样 |
+| `get_stability_report` | 查看最新或指定测试，`details=true` 包含逐轮数据 |
+| `stop_stability_test` | 按 `test_id` 停止当前会话的采样，保留部分结果 |
+| `capture_device_profile` | 读取可导出的能力清单 |
+| `save_device_baseline` | 保存一份本机基线，每台最多六份 |
+| `list_device_baselines` | 按节点列出基线摘要 |
+| `compare_device_baseline` | 与最近或指定基线对比 |
+| `compare_ha_snapshot` | 比对 `--ha-reference` 输出与本机实时读数 |
 | `audit_device` | 执行 1–10 次只读检查 |
 | `run_light_test` | 实际开关灯、按能力调光与调色温，尝试恢复并回读，需 `confirm=true` |
 | `set_on_off` | 开启、关闭或切换 |
@@ -149,7 +161,7 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 | `set_thermostat` | 按设备允许范围设置制热或制冷温度（°C） |
 | `read_attribute` | 读取指定属性 |
 | `invoke_command` | 调用集群命令，管理类操作另需确认 |
-| `open_commissioning_window` | 打开 180–900 秒的共享窗口，输出包含敏感配对信息 |
+| `open_commissioning_window` | 打开 180–900 秒的共享窗口，1.0 起需要 `confirm=true`，输出包含敏感配对信息 |
 | `forget_device` | 仅清除本机记录，需 `confirm=true`，设备端可能仍占用名额 |
 
 ### 开发与安全说明
@@ -165,7 +177,7 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 
 ## English
 
-**Matter Desk 0.5.0** combines a native macOS app and 24 MCP tools. Both use Apple's `Matter.framework` and one local fabric to manage devices over the LAN. [Hardware verification](docs/hardware-verification.md) covers the tested devices and limitations.
+**Matter Desk 1.0.0** combines a native macOS app and 32 MCP tools. Both use Apple's `Matter.framework` and one local fabric to manage devices over the LAN. [Hardware verification](docs/hardware-verification.md) covers the tested devices and limitations.
 
 [Build](#build) · [Codex](#connect-codex) · [Light control](#control-a-light-with-natural-language) · [Cursor](#use-with-cursor) · [Commissioning](#commission-lan-devices) · [Tools](#mcp-tools)
 
@@ -175,7 +187,8 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 - Commission devices with a QR payload or manual pairing code, including Multi-Admin sharing
 - Inspect types, endpoints, clusters, attributes, commands, firmware, network diagnostics and fabric capacity
 - Subscribe to temperature, humidity, occupancy, contact, battery, power and energy readings
-- Control lights, outlets, window coverings, fans and thermostats with per-device read-only settings
+- Control lights, outlets, window coverings, fans and thermostats with separate per-device desktop and MCP permissions
+- Monitor reachability and latency across devices, compare hardware profiles and check cached HA data against fresh Matter reads
 - Run read-only checks and opt-in light tests with restoration checks, then export JSON or Markdown
 - Read arbitrary Matter attributes and invoke arbitrary commands
 - Open a commissioning window to share a device with Apple Home, Home Assistant, or another controller
@@ -204,13 +217,16 @@ Grant local network access if macOS prompts you. The executable waits for MCP re
 Scripts/build-app.sh release
 open ".build/release/Matter Desk.app"
 swift test --disable-automatic-resolution
+python3 -m unittest discover -s Tests/Scripts
 python3 Scripts/verify.py
-python3 Scripts/verify.py --multi --controllers --report .build/check.json
+python3 Scripts/verify.py --multi --controllers --profiles --report .build/check.json
 ~~~
 
-- The default check only inspects the protocol and schemas. `--live` checks paired devices, `--multi` tests concurrent sessions and `--controllers` checks fabric counts by vendor. Supply a new path for each report. These checks never send control commands.
+- The default check only inspects the protocol and schemas. `--live` checks paired devices, `--multi` tests concurrent sessions and `--controllers` checks fabric counts by vendor. Add `--profiles` to cross-check profile fields against fresh Inspector queries. Use `--stability-rounds 3 --interval-seconds 5` for three additional rounds with local history. Supply a new path for each report. These checks never send control commands.
 - Open 设备总览 → 控制器总览 to check controller vendors, capacity and the local controller across devices. Filter for full devices or export a numbered Markdown table without device names or identifiers. Inconsistent counts are marked as unverified.
-- Use ⌘O in the app or run `.build/release/swift-mcp-matter --inspect-ha diagnostic.json` for an offline view of a single HA Matter device export. Treat the values as cached observations.
+- Use ⌘O in the app or run `.build/release/swift-mcp-matter --inspect-ha diagnostic.json` for an offline view of a single HA Matter device export. The app can then compare against a manually selected device. A stale cache cannot establish a sync fault.
+- Use 验收中心 for stability charts and recent runs. Run `python3 Scripts/stability_report.py run.json report.html` for an offline interactive chart of an exported run with sample details. Open 基线对比 on a device to save, import or compare capability profiles. `--compare-profiles before.json after.json` runs offline. [Lab examples](docs/lab.md#examples) include MCP arguments and interpretation.
+- The local `read_only` flag restricts both clients and the app. On a writable device, `mcp_access` can keep MCP read-only (`read_only`), allow only the six `set_*` operations (`control`), or also enable generic commands, physical tests, sharing and local removal (`full`). New writable pairings use `control`. Existing writable records retain `full`. Change access in the desktop app. Client tool allowlists still apply.
 - `Scripts/package.sh` writes a locally signed app, CLI, quick start, checksum and ZIP to `dist/` for the current architecture. Pass a new output directory as the first argument for another build. Quit the prior app before switching versions.
 
 ### Connect Codex
@@ -240,7 +256,7 @@ The configuration above is read-only. To control a light, **replace** the `enabl
 enabled_tools = ["matter_status", "list_devices", "get_device", "set_on_off"]
 ```
 
-`set_on_off` can also control outlets and other devices. In Matter Desk, use the device settings to grant write access only to the target light. Choose a light that is off. Replace “Test light” with its local name from `list_devices` and send these prompts one at a time.
+`set_on_off` can also control outlets and other devices. In Matter Desk, enable control only for the target light and set its MCP permission to 日常控制 (control). Choose a light that is off. Replace “Test light” with its local name from `list_devices` and send these prompts one at a time.
 
 > Find “Test light” and check that it is a light with exactly one matching on/off endpoint. Ask me first if the target is ambiguous. If the light is off, turn it on and read back its state.
 
@@ -296,6 +312,14 @@ Each controller manages its own fabric, so the same device can have different no
 | `watch_device` | Subscribe within this session |
 | `get_events` | Page reports with `after` and check for gaps |
 | `stop_watch` | Stop only this session’s subscription |
+| `start_stability_test` | Start a finite read-only run for one node or `all_devices=true` |
+| `get_stability_report` | Read a recent run by ID or the latest run. Use `details=true` for samples |
+| `stop_stability_test` | Stop a run owned by this session and retain partial results |
+| `capture_device_profile` | Read a portable capability profile |
+| `save_device_baseline` | Save one local baseline, up to six per device |
+| `list_device_baselines` | List the local baseline summaries for a node |
+| `compare_device_baseline` | Compare a fresh read with a specific or the latest baseline |
+| `compare_ha_snapshot` | Compare `--ha-reference` output to a fresh Matter read |
 | `audit_device` | Run 1–10 read-only checks |
 | `run_light_test` | Exercise a light, attempt restoration and verify the result. Requires `confirm=true` |
 | `set_on_off` | Turn on, turn off or toggle |
@@ -306,7 +330,7 @@ Each controller manages its own fabric, so the same device can have different no
 | `set_thermostat` | Set occupied heating or cooling targets in °C within reported limits |
 | `read_attribute` | Read an attribute by path |
 | `invoke_command` | Invoke a cluster command with extra confirmation for administrative operations |
-| `open_commissioning_window` | Open a 180–900 second window. The response contains sensitive setup codes |
+| `open_commissioning_window` | Open a 180–900 second window. Requires `confirm=true` in 1.0. The response contains sensitive setup codes |
 | `forget_device` | Forget local records with `confirm=true`. The device may retain the fabric |
 
 ### Development and security notes

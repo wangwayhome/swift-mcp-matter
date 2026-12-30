@@ -3,6 +3,7 @@
 
 No credentials, device names, network addresses or node identifiers are written.
 Run --multi with Matter Desk open to verify concurrent sessions.
+Use --stability-rounds to run a finite read-only test. It adds one local history entry.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -20,11 +21,13 @@ matter_status list_operational_devices list_commissionable_devices commission_de
 list_devices get_device set_on_off set_level set_color read_attribute invoke_command
 open_commissioning_window forget_device inspect_capabilities network_diagnostics
 preview_target watch_device get_events stop_watch set_cover set_fan set_thermostat
-audit_device run_light_test
+audit_device run_light_test start_stability_test get_stability_report stop_stability_test
+capture_device_profile save_device_baseline list_device_baselines compare_device_baseline compare_ha_snapshot
 """.split())
 READS = set("""
 matter_status list_devices get_device read_attribute inspect_capabilities
-network_diagnostics preview_target watch_device get_events stop_watch audit_device
+network_diagnostics preview_target watch_device get_events stop_watch audit_device get_stability_report
+capture_device_profile list_device_baselines compare_device_baseline compare_ha_snapshot
 """.split())
 
 
@@ -103,6 +106,17 @@ class Client:
 
     def read(self, name, **kwargs):
         check(name in READS, "Only read-only tools are permitted")
+        return self._call(name, kwargs)
+
+    def start_sampling(self, rounds, interval):
+        return self._call("start_stability_test", {"all_devices": True, "rounds": rounds,
+                                                    "interval_seconds": interval})
+
+    def stop_sampling(self, test_id):
+        return self._call("stop_stability_test", {"test_id": test_id})
+
+    def _call(self, name, kwargs):
+        check(name in READS or name in {"start_stability_test", "stop_stability_test"}, "Control is prohibited")
         result = self.request("tools/call", {"name": name, "arguments": kwargs})
         if result.get("isError"):
             raise ToolError(f"{name} returned a tool error")
@@ -121,7 +135,7 @@ def protocol(client):
               f"Unknown required field on {name}")
         if name in READS:
             check(item.get("annotations", {}).get("readOnlyHint") is True, f"Missing read-only hint on {name}")
-    for name in ["forget_device", "run_light_test"]:
+    for name in ["forget_device", "run_light_test", "open_commissioning_window"]:
         schema = tools[name]["inputSchema"]
         check("confirm" in schema["required"] and schema["properties"]["confirm"].get("const") is True,
               f"Missing confirmation on {name}")
@@ -129,7 +143,31 @@ def protocol(client):
     return len(tools)
 
 
-def audit(client, device, index, samples, controllers):
+def verify_profile(client, node, details, clusters):
+    profile = client.read("capture_device_profile", node_id=node)
+    check(set(profile) <= {"format", "captured", "vendorID", "productID", "firmware", "endpoints", "clusters"},
+          "Unexpected hardware profile metadata")
+    check(profile["format"] == 1 and profile.get("vendorID") == details["vendor_id"]
+          and profile.get("productID") == details["product_id"] and profile.get("firmware") == details["firmware"],
+          "Hardware profile identity mismatch")
+    types = {e["endpoint"]: sorted(e["device_types"]) for e in details["endpoints"]}
+    check({e["id"]: sorted(e["types"]) for e in profile["endpoints"]} == types,
+          "Hardware profile topology mismatch")
+    expected = {(c["endpoint"], c["cluster_id"]): c for c in clusters}
+    check(len(profile["clusters"]) == len(expected), "Incomplete profile")
+    for group in profile["clusters"]:
+        cluster = expected.pop((group["endpoint"], group["cluster"]), None)
+        check(cluster is not None, "Unexpected cluster in profile")
+        check(group.get("revision") is not None and group.get("featureMap") is not None and
+              group["revision"] == cluster["revision"] and group["featureMap"] == cluster["feature_map"],
+              "Incomplete or inconsistent global metadata")
+        for field, key in [("attributes", "attributes"), ("commands", "accepted_commands")]:
+            check(cluster[key] is not None and group.get(field) == sorted(item["id"] for item in cluster[key]),
+                  "Profile member mismatch")
+    return True
+
+
+def audit(client, device, index, samples, controllers, profiles):
     entry = {"sample": index, "reachable": device["reachable"], "read_only": device["read_only"],
              "attestation": device.get("attestation", "unknown"), "passed": False}
     if not device["reachable"]:
@@ -137,6 +175,10 @@ def audit(client, device, index, samples, controllers):
     node = device["node_id"]
     details = client.read("get_device", node_id=node)
     check(details["reachable"], "Device became unreachable")
+    access = device["mcp_access"]
+    check(access in {"read_only", "control", "full"} and access == details["mcp_access"]
+          and (not device["read_only"] or access == "read_only"), "Inconsistent MCP policy")
+    entry["mcp_access"] = access
     endpoints = details["endpoints"]
     clusters = client.read("inspect_capabilities", node_id=node)["clusters"]
     diagnostics = client.read("network_diagnostics", node_id=node, include_controllers=controllers)
@@ -152,6 +194,8 @@ def audit(client, device, index, samples, controllers):
     paths = {(e["endpoint"], cid) for e in endpoints for cid in e["clusters"]}
     found = {(c["endpoint"], c["cluster_id"]) for c in clusters}
     check(paths == found, "Inconsistent capabilities")
+    if profiles:
+        entry["profile_matches"] = verify_profile(client, node, details, clusters)
     entry.update({
         "types": [e["device_type_names"] for e in endpoints if e["endpoint"] != 0],
         "endpoints": len(endpoints), "clusters": len(clusters),
@@ -169,6 +213,9 @@ def audit(client, device, index, samples, controllers):
         check(preview["sent"] is False and preview["matching_endpoints"] == targets,
               "Incorrect OnOff preview")
         check(("read_only" in preview["blockers"]) == device["read_only"], "Incorrect access policy")
+        check(preview["mcp_access"] == access and
+              ("mcp_read_only" in preview["blockers"]) == (access == "read_only" and not device["read_only"]),
+              "Incorrect MCP preview")
         if len(targets) > 1:
             check(preview["selected_endpoint"] is None, "Ambiguous target was auto-selected")
             for endpoint in targets:
@@ -219,7 +266,71 @@ def multi(binary, client, devices):
         return {"isolated": True, "changes_after_stop": changes}
 
 
+def anonymous_stability(report, devices):
+    """Use the same sample numbers as the audit, even when the server's device order changed."""
+    fields = ("state", "started", "ended", "rounds", "rounds_done", "interval_seconds",
+              "total_checks", "checks_done", "ok", "passed")
+    metrics = ("checked", "reachable", "ok", "failed_reads", "incomplete", "topology_changes",
+               "timeouts", "recoveries", "changed_values", "p50_ms", "p95_ms", "max_ms")
+    point = ("round", "finished", "elapsed_ms", "outcome", "changed_values")
+    result = {key: report[key] for key in fields}
+    indexed = {row["node_id"]: row for row in report["devices"]}
+    check(len(indexed) == len(report["devices"]) == len(devices)
+          and set(indexed) == {d["node_id"] for d in devices}, "Paired devices changed during verification")
+    result["devices"] = []
+    for sample, device in enumerate(devices, 1):
+        row = indexed[device["node_id"]]
+        entry = {key: row[key] for key in metrics}
+        entry["sample"] = sample
+        entry["samples"] = [{key: item[key] for key in point} for item in row["samples"]]
+        check(len(entry["samples"]) == row["checked"] and
+              sum(item["outcome"] == "ok" for item in entry["samples"]) == row["ok"],
+              "Stability sample and summary counts differ")
+        result["devices"].append(entry)
+    check(result["checks_done"] == sum(d["checked"] for d in result["devices"])
+          and result["ok"] == sum(d["ok"] for d in result["devices"])
+          and result["total_checks"] == len(devices) * result["rounds"],
+          "Inconsistent stability totals")
+    if result["passed"]:
+        check(result["state"] == "completed" and result["total_checks"] == result["ok"]
+              and result["checks_done"] == result["total_checks"], "Incorrect stability verdict")
+    result["storage_warning"] = bool(report.get("storage_warning"))
+    return result
+
+
+def stability(client, devices, rounds, interval):
+    check(1 <= len(devices) <= 32, "Select 1–32 paired devices in Matter Desk for stability testing")
+    current = client.start_sampling(rounds, interval)
+    test_id = current["test_id"]
+    last_round = -1
+    try:
+        while current["state"] == "running":
+            if current["rounds_done"] != last_round:
+                last_round = current["rounds_done"]
+                print(f"Stability · {last_round}/{rounds} rounds · {current['ok']} OK", flush=True)
+            # Only request the full sample list once, at the end.
+            time.sleep(min(5, max(1, interval / 5)))
+            current = client.read("get_stability_report", test_id=test_id)
+            check(current["test_id"] == test_id, "Unexpected stability report")
+        details = client.read("get_stability_report", test_id=test_id, details=True)
+        check(details["test_id"] == test_id and details["rounds"] == rounds
+              and details["interval_seconds"] == interval, "Unexpected stability plan")
+        report = anonymous_stability(details, devices)
+        print(f"Stability · {report['state']} · {report['ok']}/{report['total_checks']} OK", flush=True)
+        if report["storage_warning"]:
+            print("Local stability history could not be saved. Check the exported report.", file=sys.stderr)
+        return report
+    finally:
+        if current["state"] == "running":
+            try:
+                client.stop_sampling(test_id)
+            except (ToolError, RuntimeError, OSError):
+                print("Could not confirm cancellation. Check the active test in Matter Desk.", file=sys.stderr)
+
+
 def run(options):
+    if options.report:
+        check(not os.path.lexists(options.report), "Report path already exists. Choose a new file.")
     result = {"started_utc": datetime.now(timezone.utc).isoformat(), "mode": "live" if options.live else "protocol"}
     with Client(options.binary.resolve()) as client:
         result.update({"version": client.info["version"], "tools": protocol(client)})
@@ -230,10 +341,13 @@ def run(options):
             devices = client.read("list_devices")
             check(devices, "No paired devices to verify")
             check(len(devices) == len(status["commissioned_nodes"]), "Inconsistent device count")
+            modes = [d["mcp_access"] for d in devices]
+            check(status.get("mcp_access_counts") == {mode: modes.count(mode) for mode in set(modes)},
+                  "MCP access counts do not match listed devices")
             result["devices"] = []
             for index, device in enumerate(devices, 1):
                 try:
-                    entry = audit(client, device, index, options.samples, options.controllers)
+                    entry = audit(client, device, index, options.samples, options.controllers, options.profiles)
                 except (ToolError, RuntimeError) as error:
                     entry = {"sample": index, "passed": False, "reason": str(error)}
                 result["devices"].append(entry)
@@ -242,7 +356,12 @@ def run(options):
             if options.multi:
                 check(status["desktop"], "Start Matter Desk before --multi")
                 result["multi"] = multi(options.binary.resolve(), client, devices)
+            if options.stability_rounds:
+                result["stability"] = stability(client, devices, options.stability_rounds, options.interval_seconds)
     result["passed"] = all(d["passed"] for d in result.get("devices", []))
+    if "stability" in result:
+        result["passed"] = result["passed"] and result["stability"]["passed"]
+    result["ended_utc"] = datetime.now(timezone.utc).isoformat()
     if options.report:
         with os.fdopen(os.open(options.report, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600), "w") as out:
             json.dump(result, out, ensure_ascii=False, indent=2)
@@ -260,13 +379,28 @@ if __name__ == "__main__":
     parser.add_argument("--live", action="store_true", help="read paired devices without sending control commands")
     parser.add_argument("--multi", action="store_true", help="check overlapping sessions with Matter Desk running")
     parser.add_argument("--controllers", action="store_true", help="also check per-vendor fabric counts and the local entry")
+    parser.add_argument("--profiles", action="store_true", help="compare live capability profiles against inspector reads without saving baselines")
+    parser.add_argument("--stability-rounds", type=int, metavar="N",
+                        help="also sample all paired devices for 1–600 rounds, saving local test history")
+    parser.add_argument("--interval-seconds", type=int, metavar="N", help="wait 5–3600 seconds between rounds (default 30)")
     parser.add_argument("--samples", type=int, choices=range(1, 11), default=3)
     parser.add_argument("--report", type=Path, help="new file for a sanitized JSON report")
     args = parser.parse_args()
-    if args.multi or args.controllers:
+    if args.interval_seconds is not None and args.stability_rounds is None:
+        parser.error("--interval-seconds requires --stability-rounds")
+    if args.stability_rounds is not None:
+        if args.interval_seconds is None:
+            args.interval_seconds = 30
+        if not (1 <= args.stability_rounds <= 600 and 5 <= args.interval_seconds <= 3600
+                and (args.stability_rounds - 1) * args.interval_seconds <= 86400):
+            parser.error("Use 1–600 rounds, 5–3600 seconds and at most 24 hours of planned waits")
+    if args.multi or args.controllers or args.profiles or args.stability_rounds:
         args.live = True
     try:
         sys.exit(run(args))
+    except KeyboardInterrupt:
+        print("Verification interrupted.", file=sys.stderr)
+        sys.exit(130)
     except (OSError, ValueError, KeyError, ToolError, RuntimeError, subprocess.TimeoutExpired) as err:
         print(f"Verification failed: {err}", file=sys.stderr)
         sys.exit(1)

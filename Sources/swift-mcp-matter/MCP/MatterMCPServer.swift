@@ -10,7 +10,8 @@ enum MatterMCPServer {
             instructions: """
             这是运行在 Mac 上的 Matter 控制器。它会创建自己的 Matter fabric。
             已加入 Apple Home 或其他生态的设备，需要先打开配对窗口，再用 commission_device 做 Multi-Admin 配对。
-            先用 list_devices 确认本机节点和只读权限。多端点设备请先 preview_target。
+            先用 list_devices 确认本机节点和 mcp_access 权限。read_only 只读，control 仅允许六项 set_* 日常控制，full 允许高级操作。
+            多端点设备请先 preview_target。设备控制权限仅可在桌面端设置。
             控制后检查 verified，灯光验收后检查 restored。门锁和权限变更等敏感命令需要 confirm=true。
             配对码和网络凭据只应在本机输入，不要复述。
             """
@@ -20,6 +21,8 @@ enum MatterMCPServer {
         await registerEvents(on: server, controller: controller, owner: owner)
         await registerEnvironment(on: server, controller: controller)
         await registerVerification(on: server, controller: controller)
+        await registerStability(on: server, controller: controller, owner: owner)
+        await registerProfiles(on: server, controller: controller)
         await registerTools(on: server, controller: controller)
         await registerInspector(on: server, controller: controller)
         Log.info("MCP session started")
@@ -101,7 +104,7 @@ enum MatterMCPServer {
                         ],
                         "read_only": [
                             "type": "boolean", "default": true,
-                            "description": "默认只读。仅对已获授权控制的设备传 false，配对后可在 Matter Desk 修改。",
+                            "description": "默认只读。已获授权控制的设备可传 false 以允许日常控制。高级权限需在 Matter Desk 设置。",
                         ],
                         "wifi_ssid": [
                             "type": "string",
@@ -332,19 +335,21 @@ enum MatterMCPServer {
         await server.addCheckedTool(
             Tool(
                 name: "open_commissioning_window",
-                description: "在已配对设备上打开配对窗口，便于再分享给 Apple Home 或其他 Matter 控制器。",
+                description: "在已配对设备上打开共享窗口，返回临时配对信息。需此设备的完整 MCP 权限并确认本次共享，传 confirm=true。",
                 inputSchema: [
                     "type": "object",
                     "properties": [
                         "node_id": ["type": "integer"],
                         "duration": ["type": "integer", "minimum": 180, "maximum": 900, "description": "窗口打开秒数，默认 180"],
+                        "confirm": ["type": "boolean", "const": true],
                     ],
-                    "required": ["node_id"],
-                ]
+                    "required": ["node_id", "confirm"],
+                ],
+                annotations: [.destructive]
             )
         ) { args, _ in
-            guard let nodeID = args.uint64("node_id") else {
-                return .error("缺少 node_id")
+            guard let nodeID = args.uint64("node_id"), args.bool("confirm") == true else {
+                return .error("共享设备需要 node_id 与 confirm=true")
             }
             let duration = args.uint16("duration") ?? 180
             return try await jsonResult {

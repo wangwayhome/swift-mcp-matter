@@ -12,8 +12,12 @@ final class DeskModel: ObservableObject {
     @Published var busy: Set<UInt64> = []
     @Published var capabilities: [UInt64: [Capability]] = [:]
     @Published var history = VerificationHistory()
+    @Published var stability = StabilityHistory()
+    @Published var baselines = BaselineLibrary()
+    @Published var labBusy = false
+    @Published var operations: [MCPOperation] = []
     @Published var events: [UInt64: EventBuffer] = [:]
-    @Published var selected: UInt64? = 0
+    @Published var selected: DeskPage? = .overview
     @Published var alert: String?
     @Published var startupFailure: String?
     @Published var pairing = false
@@ -39,12 +43,14 @@ final class DeskModel: ObservableObject {
             trustCount = try ProductionTrust.load(in: FabricStore.defaultRootURL())?.paa.count ?? 0
             startupFailure = nil
             ready = true
+            await syncLab()
             await reload()
             var ticks = 0
             while !Task.isCancelled {
                 try await Task.sleep(for: .milliseconds(750))
                 harvestEvents()
                 await updateReports()
+                await syncLab()
                 ticks += 1
                 // Notice pairing and removal performed by a concurrent MCP client.
                 if ticks % 6 == 0, try await controller.records() != records { await reload() }
@@ -53,6 +59,41 @@ final class DeskModel: ObservableObject {
         } catch {
             startupFailure = error.localizedDescription
             ready = false
+        }
+    }
+
+    private func syncLab() async {
+        if let next = await MCPOperationLog.shared.changes(after: operations.first?.id ?? 0),
+           (next.first?.id ?? 0) > (operations.first?.id ?? 0) { operations = next }
+        if let next = await controller.baselineUpdates(after: baselines.revision), next.revision > baselines.revision {
+            baselines = next
+        }
+        if let update = await controller.stabilityUpdates(after: stability.revision), update.revision > stability.revision {
+            stability = update
+        }
+    }
+
+    func refreshBaselines() async { await syncLab() }
+
+    func startLab(nodes: [UInt64], rounds: Int, interval: Int) {
+        guard !labBusy else { return }
+        labBusy = true
+        Task {
+            defer { labBusy = false }
+            do { _ = try await controller.startStability(nodes: nodes, rounds: rounds, interval: interval) }
+            catch { alert = error.localizedDescription }
+            await syncLab()
+        }
+    }
+
+    func stopLab(_ id: UUID) {
+        guard !labBusy else { return }
+        labBusy = true
+        Task {
+            defer { labBusy = false }
+            do { _ = try await controller.stopStability(id: id) }
+            catch { alert = error.localizedDescription }
+            await syncLab()
         }
     }
 
@@ -81,7 +122,7 @@ final class DeskModel: ObservableObject {
                 capabilities[id] = nil
                 errors[id] = nil
             }
-            if let selected, !ids.contains(selected) { self.selected = 0 }
+            if case .device(let id) = selected, !ids.contains(id) { selected = .overview }
             await withTaskGroup(of: Void.self) { group in
                 for record in records { group.addTask { await self.refresh(record.id) } }
             }
@@ -185,9 +226,9 @@ final class DeskModel: ObservableObject {
         catch { alert = error.localizedDescription }
     }
 
-    func save(_ record: DeviceRecord, name: String, room: String, readOnly: Bool) async {
+    func save(_ record: DeviceRecord, name: String, room: String, readOnly: Bool, mcpAccess: MCPAccess) async {
         do {
-            try await controller.customize(record.id, name: name, room: room, readOnly: readOnly)
+            try await controller.customize(record.id, name: name, room: room, readOnly: readOnly, mcpAccess: mcpAccess)
             editing = nil
             records = try await controller.records()
             await refresh(record.id)

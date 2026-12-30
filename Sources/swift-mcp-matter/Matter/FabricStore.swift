@@ -9,6 +9,7 @@ struct DeviceRecord: Codable, Sendable, Identifiable, Equatable {
     var attestation: String?
     var room: String?
     var readOnly: Bool?
+    var mcpAccess: MCPAccess?
 }
 
 struct FabricRecord: Codable, Sendable {
@@ -129,12 +130,14 @@ final class FabricStore: @unchecked Sendable {
                 record.devices[index].name = name
             }
         } else {
-            record.devices.append(DeviceRecord(nodeID: nodeID, name: name, commissionedAt: Date(), attestation: attestation, readOnly: readOnly))
+            record.devices.append(DeviceRecord(nodeID: nodeID, name: name, commissionedAt: Date(),
+                                               attestation: attestation, readOnly: readOnly,
+                                               mcpAccess: readOnly ? .readOnly : .control))
         }
         try persistLocked()
     }
 
-    func updateDevice(nodeID: UInt64, name: String, room: String, readOnly: Bool) throws {
+    func updateDevice(nodeID: UInt64, name: String, room: String, readOnly: Bool, mcpAccess: MCPAccess? = nil) throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let room = room.trimmingCharacters(in: .whitespacesAndNewlines)
         guard name.count <= 80, room.count <= 48 else { throw MatterError.invalidArgument("设备名称或房间名称过长") }
@@ -147,6 +150,7 @@ final class FabricStore: @unchecked Sendable {
         record.devices[i].name = name.isEmpty ? nil : name
         record.devices[i].room = room.isEmpty ? nil : room
         record.devices[i].readOnly = readOnly
+        if let mcpAccess { record.devices[i].mcpAccess = mcpAccess }
         do { try persistLocked() }
         catch { record.devices[i] = previous; throw error }
     }
