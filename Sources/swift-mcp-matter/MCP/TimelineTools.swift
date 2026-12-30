@@ -3,6 +3,15 @@ import MCP
 
 extension MatterMCPServer {
     static func registerTimeline(on server: Server, controller: MatterController, owner: UUID) async {
+        await server.addCheckedTool(Tool(name: "get_watch_overview",
+            description: "汇总本会话已加入的订阅。latest 为累计记录数，等于 retained 加 evicted。estimated_full_ms 按平均变化频率估算，安静或已满时为空。不会建立额外订阅。",
+            inputSchema: ["type": "object", "properties": [:]], annotations: [.readOnly])) { _, _ in
+            try await jsonResult {
+                let overview = await controller.overview(owner: owner)
+                return try MatterJSON.stringify(overview.json(includeNodes: true))
+            }
+        }
+
         let common: [String: Value] = [
             "node_id": ["type": "integer"],
             "watch_id": ["type": "string", "maxLength": 36, "description": "本会话 watch_device 返回的 watch_id"],

@@ -6,6 +6,7 @@ final class DeskModel: ObservableObject {
     let controller = MatterController.shared
     let owner = UUID()
     let replay = ReplayWorkspace()
+    let recording = ArchiveRecording()
     @Published var records: [DeviceRecord] = []
     @Published var devices: [UInt64: DeviceSnapshot] = [:]
     @Published var errors: [UInt64: String] = [:]
@@ -117,6 +118,7 @@ final class DeskModel: ObservableObject {
             for id in Set(watchers.keys).union(devices.keys).union(errors.keys) where !ids.contains(id) {
                 paused.remove(id)
                 if replay.snapshot?.node == id { replay.clear() }
+                if recording.node == id { await recording.stop() }
                 await controller.unwatch(id, owner: owner)
                 watchers[id] = nil
                 events[id] = nil
@@ -156,6 +158,7 @@ final class DeskModel: ObservableObject {
         do {
             if watchers[id] != nil {
                 paused.insert(id)
+                if recording.node == id { await recording.stop() }
                 await controller.unwatch(id, owner: owner)
                 watchers[id] = nil
                 events[id] = nil
@@ -168,6 +171,23 @@ final class DeskModel: ObservableObject {
     }
 
     func health(_ id: UInt64) -> WatchHealth? { watchers[id]?.health() }
+
+    func overview() -> WatchOverview {
+        WatchOverview(records.compactMap { record in
+            health(record.id).map { WatchOverview.Row(node: record.id, health: $0) }
+        })
+    }
+
+    func startRecording(_ id: UInt64, seconds: Int) {
+        guard !recording.active, let url = recording.chooseFile() else { return }
+        guard let watch = watchers[id], let record = records.first(where: { $0.id == id }) else {
+            alert = "订阅已结束，请重新选择设备"
+            return
+        }
+        recording.start(node: id, title: title(record), to: url, seconds: seconds) { after, pin in
+            try watch.timeline(after: after, through: pin, limit: 512)
+        }
+    }
 
     func freeze(_ id: UInt64) {
         guard let watch = watchers[id], let record = records.first(where: { $0.id == id }) else { return }

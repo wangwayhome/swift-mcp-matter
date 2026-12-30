@@ -88,10 +88,6 @@ struct TracePlot: Sendable {
 }
 
 extension WatchTrace {
-    var signals: [TraceEntry] {
-        events.filter { $0.kind == "availability" || $0.kind == "event" || ($0.kind == "change" && $0.value == nil) }
-    }
-
     // A sensor's primary measurement is more useful on entry than root endpoint diagnostics.
     var orderedChannels: [TraceChannel] {
         let all = channels

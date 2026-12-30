@@ -15,6 +15,12 @@ struct TraceChannel: Hashable, Identifiable, Sendable {
     var unit: String { spec?.unit ?? "" }
     var isFlag: Bool { spec?.isBoolean == true }
 
+    static func collect(_ entries: [TraceEntry]) -> [TraceChannel] {
+        Set(entries.lazy.compactMap(\.channel)).sorted {
+            $0.endpoint == $1.endpoint ? $0.key < $1.key : $0.endpoint < $1.endpoint
+        }
+    }
+
     func text(_ value: Double?) -> String {
         guard let value else { return "不可用" }
         if isFlag { return value == 1 ? "开" : "关" }
@@ -72,6 +78,10 @@ struct TraceEntry: Codable, Sendable, Identifiable, Equatable {
 }
 
 struct WatchTrace: Codable, Sendable {
+    struct ArchiveRange: Codable, Sendable {
+        let first: Int
+        let last: Int
+    }
     static let capacity = 16_384
     static let maxTime = 253_402_300_799_999
     let format: Int
@@ -79,24 +89,26 @@ struct WatchTrace: Codable, Sendable {
     let capturedMS: Int
     let evicted: Int
     let events: [TraceEntry]
+    // Keep original sequence numbers on export. Entries before a selected
+    // slice may still be available in its archive.
+    let archiveRange: ArchiveRange?
+    var unavailablePrefix: Int { archiveRange.map { $0.first - 1 } ?? evicted }
     // A clock regression can occur in an unchanged report or in an evicted
     // part of the ring. Retain the warning even if the visible times look sorted.
     private let clockWarning: Bool?
 
-    init(startedMS: Int, capturedMS: Int, evicted: Int, events: [TraceEntry], clockWarning: Bool = false) {
+    init(startedMS: Int, capturedMS: Int, evicted: Int, events: [TraceEntry], clockWarning: Bool = false,
+         archiveRange: ArchiveRange? = nil) {
         self.format = 1
         self.startedMS = startedMS
         self.capturedMS = capturedMS
         self.evicted = evicted
         self.events = events
+        self.archiveRange = archiveRange
         self.clockWarning = clockWarning ? true : nil
     }
 
-    var channels: [TraceChannel] {
-        Array(Set(events.compactMap(\.channel))).sorted {
-            $0.endpoint == $1.endpoint ? $0.key < $1.key : $0.endpoint < $1.endpoint
-        }
-    }
+    var channels: [TraceChannel] { TraceChannel.collect(events) }
 
     var clockReversed: Bool {
         if clockWarning == true { return true }
@@ -113,6 +125,13 @@ struct WatchTrace: Codable, Sendable {
               (0...Self.maxTime).contains(capturedMS), (0...Int.max - Self.capacity).contains(evicted),
               events.enumerated().allSatisfy({ $0.element.sequence == evicted + $0.offset + 1 && $0.element.valid }) else {
             throw MatterError.invalidArgument("回放版本、序号或测量值无效。请导出同一次订阅的完整保留段。")
+        }
+        if let range = archiveRange {
+            guard !events.isEmpty, range.first > 0, range.first <= evicted + 1,
+                  range.last >= evicted + events.count, range.last <= Int.max - Self.capacity,
+                  range.last - range.first < ArchiveStats.maxEvents else {
+                throw MatterError.invalidArgument("归档片段超出原始序号范围")
+            }
         }
     }
 
@@ -135,14 +154,24 @@ struct WatchTrace: Codable, Sendable {
 
     var summary: [String: Any] {
         let counts = Dictionary(grouping: events, by: \.kind).mapValues(\.count)
+        var episodes = AvailabilityEpisodes()
+        for item in events where item.kind == "availability" { episodes.observe(item.state) }
         let byChannel = Dictionary(grouping: events, by: \.channel)
         let stats = channels.map { ch -> [String: Any] in
             let rows = byChannel[ch] ?? []
             return ["endpoint": ch.endpoint, "key": ch.key, "changes": rows.filter { $0.kind == "change" && $0.value != nil }.count,
                     "unavailable": rows.filter { $0.value == nil }.count]
         }
-        return ["format": format, "started_ms": startedMS, "captured_ms": capturedMS, "evicted": evicted,
+        var data: [String: Any] = ["format": format, "started_ms": startedMS, "captured_ms": capturedMS, "evicted": unavailablePrefix,
                 "retained": events.count, "clock_reversed": clockReversed, "counts": counts, "channels": stats,
-                "offline_events": events.filter { $0.state == "unreachable" }.count]
+                "offline_events": episodes.offline, "recoveries": episodes.recoveries,
+                "activity": ActivityDetector.summarize(events).json]
+        if let archiveRange {
+            data["archive_first"] = archiveRange.first
+            data["archive_last"] = archiveRange.last
+            data["first_sequence"] = evicted + 1
+            data["last_sequence"] = evicted + events.count
+        }
+        return data
     }
 }

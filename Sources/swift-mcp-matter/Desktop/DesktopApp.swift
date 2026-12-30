@@ -8,8 +8,11 @@ enum DeskPage: Hashable {
 }
 
 final class DeskDelegate: NSObject, NSApplicationDelegate {
+    weak var recording: ArchiveRecording?
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task { @MainActor in
+            await recording?.stop()
             await MatterController.shared.finish()
             sender.reply(toApplicationShouldTerminate: true)
         }
@@ -22,16 +25,19 @@ struct DesktopApp: App {
     @StateObject private var model = DeskModel()
 
     var body: some Scene {
-        Window("Matter Desk", id: "main") { Dashboard(model: model) }
+        Window("Matter Desk", id: "main") {
+            Dashboard(model: model).onAppear { delegate.recording = model.recording }
+        }
             .defaultSize(width: 1110, height: 755)
         MenuBarExtra("Matter Desk", systemImage: "dot.radiowaves.left.and.right") {
-            DeskMenu(model: model)
+            DeskMenu(model: model, recording: model.recording)
         }
     }
 }
 
 private struct DeskMenu: View {
     @ObservedObject var model: DeskModel
+    @ObservedObject var recording: ArchiveRecording
     @Environment(\.openWindow) private var openWindow
 
     private func show(_ page: DeskPage) {
@@ -43,7 +49,7 @@ private struct DeskMenu: View {
     var body: some View {
         Button("打开 Matter Desk") { show(.overview) }
         Button(model.stability.current?.state == .running ? "查看稳定性进度" : "验收中心") { show(DeskPage.lab) }
-        Button("订阅回放") { show(.replay) }
+        Button(recording.active ? "查看正在进行的归档" : "订阅回放") { show(.replay) }
         Divider()
         ForEach(model.records) { record in
             Button {

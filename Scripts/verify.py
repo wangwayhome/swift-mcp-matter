@@ -23,13 +23,13 @@ open_commissioning_window forget_device inspect_capabilities network_diagnostics
 preview_target watch_device get_events stop_watch set_cover set_fan set_thermostat
 audit_device run_light_test start_stability_test get_stability_report stop_stability_test
 capture_device_profile save_device_baseline list_device_baselines compare_device_baseline compare_ha_snapshot
-get_watch_health get_watch_timeline compare_ha_history
+get_watch_health get_watch_timeline get_watch_overview compare_ha_history
 """.split())
 READS = set("""
 matter_status list_devices get_device read_attribute inspect_capabilities
 network_diagnostics preview_target watch_device get_events stop_watch audit_device get_stability_report
 capture_device_profile list_device_baselines compare_device_baseline compare_ha_snapshot
-get_watch_health get_watch_timeline compare_ha_history
+get_watch_health get_watch_timeline get_watch_overview compare_ha_history
 """.split())
 
 
@@ -43,8 +43,9 @@ class ToolError(Exception):
 
 
 class Client:
-    def __init__(self, binary):
-        self.process = subprocess.Popen([str(binary)], stdin=subprocess.PIPE,
+    def __init__(self, binary, schema_only=False):
+        args = [str(binary)] + (["--schema-only"] if schema_only else [])
+        self.process = subprocess.Popen(args, stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.request_id = 0
         self.pending = b""
@@ -149,6 +150,7 @@ def protocol(client):
     history = tools["compare_ha_history"]["inputSchema"]
     check({"history_json", "key", "endpoint"} <= set(history["required"]) and
           history["properties"]["history_json"]["maxLength"] == 524288, "Unexpected history schema")
+    check(tools["get_watch_overview"]["inputSchema"]["properties"] == {}, "Unexpected overview fields")
     print(f"MCP v{client.info['version']} · {len(tools)} schemas OK", flush=True)
     return len(tools)
 
@@ -275,6 +277,40 @@ def check_timeline(client, node, token):
             "checked": total - first, "pages": pages, "stale_token_denied": True}
 
 
+def check_overview(client, nodes):
+    result = client.read("get_watch_overview")
+    rows, totals = result["devices"], result["totals"]
+    counters = ("reports", "changes", "latest", "retained", "evicted", "offline_events", "recoveries")
+    states = ("reachable", "unreachable", "unknown")
+    activity = {"reboot_counter_rises", "reboot_counter_falls", "uptime_drops", "on_off_changes",
+                "device_events", "invalidations"}
+    # Only known, nonnegative counters may end up in the anonymous report.
+    def count(value):
+        return type(value) is int and value >= 0
+
+    check(set(totals) == {*counters, *states, "at_capacity", "watching"} and
+          all(map(count, totals.values())), "Unexpected overview counters")
+    check(result["capacity_per_watch"] == 16384 and len(rows) == totals["watching"] == len(nodes)
+          and {r["node_id"] for r in rows} == set(nodes), "Overview exposed a different session")
+    for row in rows:
+        check(all(count(row.get(key)) for key in counters) and row["state"] in states and
+              row["changes"] <= row["latest"] and row["recoveries"] <= row["offline_events"],
+              "Invalid overview row")
+        measured = row.get("activity")
+        check(isinstance(measured, dict) and set(measured) == activity and
+              all(map(count, measured.values())) and sum(measured.values()) <= row["latest"],
+              "Unexpected watch activity")
+    for key in counters:
+        check(totals[key] == sum(r[key] for r in rows), "Incorrect overview totals")
+    check(all(r["latest"] == r["retained"] + r["evicted"] and r["retained"] == min(16384, r["latest"])
+              and not ({"watch_id", "name", "room", "events", "values"} & set(r)) for r in rows),
+          "Unexpected overview data")
+    check(totals["at_capacity"] == sum(r["retained"] == 16384 for r in rows) and
+          all(totals[k] == sum(r["state"] == k for r in rows) for k in states),
+          "Incorrect overview capacity or state counts")
+    return totals
+
+
 def multi(binary, client, devices):
     with Client(binary) as second:
         check(second.read("matter_status")["desktop"], "Start Matter Desk before --multi")
@@ -286,10 +322,22 @@ def multi(binary, client, devices):
         check(online, "No reachable device to watch")
         sensor = next((d for d in online if any(0x402 in ep["clusters"] for ep in d["endpoints"])), online[0])
         node = sensor["node_id"]
+        check_overview(client, [])
         w1 = client.read("watch_device", node_id=node)
+        check_overview(second, [])
         w2 = second.read("watch_device", node_id=node)
         check(w1["watch_id"] == w2["watch_id"], "Clients did not join the same subscription")
+        check_overview(second, [node])
+        others = [d["node_id"] for d in online if d["node_id"] != node]
+        for other in others:
+            client.read("watch_device", node_id=other)
+        counts = check_overview(client, [node] + others)
+        check_overview(second, [node])
+        for other in others:
+            client.read("stop_watch", node_id=other)
         check(not client.read("stop_watch", node_id=node)["watching"], "Failed to leave subscription")
+        check_overview(client, [])
+        check_overview(second, [node])
         for name in ("get_events", "get_watch_health", "get_watch_timeline"):
             expect_denied(client, name, node_id=node, watch_id=w1["watch_id"])
         timeline = check_timeline(second, node, w2["watch_id"])
@@ -306,8 +354,9 @@ def multi(binary, client, devices):
                 break
             time.sleep(0.5)
         second.read("stop_watch", node_id=node)
+        check_overview(second, [])
         print(f"Session isolation OK · {changes} natural changes after first client left")
-        return {"isolated": True, "changes_after_stop": changes, "timeline": timeline}
+        return {"isolated": True, "changes_after_stop": changes, "timeline": timeline, "overview": counts}
 
 
 def anonymous_stability(report, devices):
@@ -376,8 +425,14 @@ def run(options):
     if options.report:
         check(not os.path.lexists(options.report), "Report path already exists. Choose a new file.")
     result = {"started_utc": datetime.now(timezone.utc).isoformat(), "mode": "live" if options.live else "protocol"}
-    with Client(options.binary.resolve()) as client:
+    binary = options.binary.resolve()
+    local = subprocess.check_output([str(binary), "--version"], text=True, timeout=15).strip()
+    with Client(binary, schema_only=not options.live) as client:
+        check(client.info["version"] == local,
+              "The running desktop and CLI versions differ. Use the matching CLI for live checks.")
         result.update({"version": client.info["version"], "tools": protocol(client)})
+        if not options.live:
+            expect_denied(client, "get_watch_overview")
         if options.live:
             status = client.read("matter_status")
             check(status["running"], "Controller is not running")
@@ -445,6 +500,6 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("Verification interrupted.", file=sys.stderr)
         sys.exit(130)
-    except (OSError, ValueError, KeyError, ToolError, RuntimeError, subprocess.TimeoutExpired) as err:
+    except (OSError, ValueError, KeyError, ToolError, RuntimeError, subprocess.SubprocessError) as err:
         print(f"Verification failed: {err}", file=sys.stderr)
         sys.exit(1)

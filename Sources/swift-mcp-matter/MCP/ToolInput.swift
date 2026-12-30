@@ -63,6 +63,10 @@ extension Server {
         var tool = definition
         let input = ToolInput(tool.inputSchema)
         tool.inputSchema = input.schema
+        if MatterMCPServer.schemaOnly {
+            addTool(tool) { _, _ in .error("仅检查本地工具定义，不能执行工具") }
+            return
+        }
         addTool(tool) { args, context in
             try await MCPOperationLog.shared.call(tool: definition.name, input: input, args: args) {
                 try await handler(args, context)

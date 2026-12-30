@@ -10,11 +10,13 @@ final class ReplayWorkspace: ObservableObject {
         let title: String
         let trace: WatchTrace
         let channels: [TraceChannel]
-        let signals: [TraceEntry]
+        let activity: TraceActivity
         let reversed: Bool
     }
 
     @Published private(set) var snapshot: Snapshot?
+    @Published private(set) var archive: WatchArchive?
+    @Published private(set) var archiveURL: URL?
     @Published private(set) var channel: TraceChannel?
     @Published private(set) var history: HAHistoryFile?
     @Published private(set) var comparison: HistoryComparison?
@@ -29,14 +31,22 @@ final class ReplayWorkspace: ObservableObject {
     private var generation = UUID()
     private var pending: Task<Void, Never>?
 
-    func set(_ trace: WatchTrace, node: UInt64?, title: String) {
-        let same = node != nil && node == snapshot?.node
+    func set(_ trace: WatchTrace, node: UInt64?, title: String, archive: WatchArchive? = nil, source: URL? = nil) {
+        let same = (node != nil && node == snapshot?.node) ||
+            (archive != nil && archive?.stats.archive == self.archive?.stats.archive)
         resetTask()
+        self.archive = archive
+        archiveURL = source
         selections = []
-        let channels = trace.orderedChannels
+        var channels = trace.orderedChannels
+        if let archive {
+            // A quiet channel may have reported only on a previous page.
+            let visible = Set(channels)
+            channels += archive.channels.filter { !visible.contains($0) }
+        }
         let previous = channel
         snapshot = Snapshot(node: node, title: title, trace: trace, channels: channels,
-                            signals: trace.signals, reversed: trace.clockReversed)
+                            activity: TraceActivity(trace.events), reversed: trace.clockReversed)
         if !same {
             history = nil
             entity = ""
@@ -48,6 +58,8 @@ final class ReplayWorkspace: ObservableObject {
 
     func clear() {
         resetTask()
+        archive = nil
+        archiveURL = nil
         selections = []
         snapshot = nil
         select(nil)
@@ -94,6 +106,39 @@ final class ReplayWorkspace: ObservableObject {
         }
     }
 
+    func importArchive() {
+        guard let url = choose(.matterLog, title: "打开 Matter Desk 连续归档") else { return }
+        loadArchive(url)
+    }
+
+    func loadArchive(_ url: URL, refresh: Bool = false) {
+        let expected = refresh ? archive?.stats.archive : nil
+        let previous = refresh ? archive?.stats.through : nil
+        load({
+            let file = try WatchArchive.load(url)
+            if let expected, expected != file.stats.archive || file.stats.through < (previous ?? 0) {
+                throw MatterError.invalidArgument("归档已更换或缩短，请重新打开文件")
+            }
+            let first = max(file.stats.first, file.stats.through - WatchTrace.capacity + 1)
+            return (file, try file.slice(first: first))
+        }) { [weak self] result in
+            self?.set(result.1, node: nil, title: "连续归档", archive: result.0, source: url)
+        }
+    }
+
+    func showArchive(first: Int) {
+        guard let archive, let snapshot, !busy else { return }
+        do {
+            let part = try archive.slice(first: first)
+            // Page only the plot and the activity list. The HA comparison is
+            // tied to the entire loaded archive and remains valid.
+            self.snapshot = Snapshot(node: nil, title: snapshot.title, trace: part, channels: snapshot.channels,
+                                     activity: TraceActivity(part.events), reversed: part.clockReversed)
+            plot = channel.map { TracePlot(trace: part, channel: $0) }
+            problem = nil
+        } catch { problem = error.localizedDescription }
+    }
+
     func importHistory() {
         guard let url = choose(.commaSeparatedText, title: "选择 HA 历史页下载的 CSV") else { return }
         loadHistory(url)
@@ -111,11 +156,12 @@ final class ReplayWorkspace: ObservableObject {
 
     func compare() {
         guard let snapshot, let channel, let history, !entity.isEmpty else { return }
-        let trace = snapshot.trace, entity = entity, tolerance = window
+        let trace = snapshot.trace, archive = archive, entity = entity, tolerance = window
         clearComparison()
         load({
             let series = try history.series(for: entity)
-            return try HistoryComparison(trace: trace, channel: channel, history: series, windowMS: tolerance)
+            let input = try archive.map(HistoryInput.init(archive:)) ?? HistoryInput(trace: trace)
+            return try HistoryComparison(input: input, channel: channel, history: series, windowMS: tolerance)
         }) { [weak self] result in
             self?.comparison = result
             self?.offsetPlot = TracePlot(report: result)
@@ -153,9 +199,19 @@ final class ReplayWorkspace: ObservableObject {
         guard let snapshot, let history, !busy else { return }
         let choices = combined ? selections : [currentSelection].compactMap { $0 }
         guard !choices.isEmpty else { return }
-        let trace = snapshot.trace, selected = window
+        let trace = snapshot.trace, archive = archive, selected = window
         load({
-            try HistoryReport.html(trace: trace, file: history, selections: choices, preferred: selected)
+            let input = try archive.map(HistoryInput.init(archive:)) ?? HistoryInput(trace: trace)
+            return try HistoryReport.html(input: input, file: history, selections: choices, preferred: selected)
+        }, apply: show)
+    }
+
+    func exportActivity(_ show: @escaping (String) -> Void) {
+        guard !busy, let trace = snapshot?.trace else { return }
+        let file = archive
+        load({
+            if let file { return try ActivityReport.html(archive: file) }
+            return try ActivityReport.html(trace: trace)
         }, apply: show)
     }
 

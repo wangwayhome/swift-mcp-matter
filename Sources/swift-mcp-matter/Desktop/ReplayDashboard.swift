@@ -13,12 +13,13 @@ struct ReplayDashboard: View {
                         Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if !model.records.isEmpty { subscriptions }
+                    if !model.records.isEmpty { WatchOverviewPanel(model: model, workspace: workspace) }
+                    RecordingPanel(model: model, workspace: workspace, recording: model.recording)
                     if let snapshot = workspace.snapshot {
                         ReplayInspector(model: model, workspace: workspace, snapshot: snapshot)
                     } else {
                         ContentUnavailableView("选择设备或打开回放", systemImage: "clock.arrow.circlepath",
-                            description: Text("本机订阅在内存中保留，只有导出后才能在退出应用后继续查看。"))
+                            description: Text("本机订阅默认仅保留在内存。可导出回放 JSON，或主动开始连续归档。"))
                     }
                 }
                 .padding(22)
@@ -38,8 +39,17 @@ struct ReplayDashboard: View {
             if workspace.busy { ProgressView().controlSize(.small) }
             Spacer()
             Button("打开回放…", systemImage: "folder") { workspace.importTrace() }.disabled(workspace.busy)
+            Button("打开归档…", systemImage: "archivebox") { workspace.importArchive() }.disabled(workspace.busy)
             Menu("导出", systemImage: "square.and.arrow.up") {
+                if !model.records.isEmpty {
+                    Button("订阅统计 JSON…") {
+                        export("matter-watches.json") { try MatterJSON.stringify(model.overview().json()) }
+                    }
+                }
                 if let snapshot = workspace.snapshot {
+                    Button(workspace.archive == nil ? "活动报告 HTML…" : "整份归档的活动报告 HTML…") {
+                        workspace.exportActivity { model.export(name: "matter-activity.html", text: $0) }
+                    }
                     Button("回放 JSON（含实际读数）…") {
                         export("matter-trace.json") { try snapshot.trace.text }
                     }
@@ -70,7 +80,7 @@ struct ReplayDashboard: View {
                         }
                     }
                 }
-            }.fixedSize().disabled(workspace.busy || workspace.snapshot == nil)
+            }.fixedSize().disabled(workspace.busy || (workspace.snapshot == nil && model.records.isEmpty))
         }
     }
 
@@ -79,60 +89,6 @@ struct ReplayDashboard: View {
         catch { model.alert = error.localizedDescription }
     }
 
-    private var subscriptions: some View {
-        Panel {
-            HStack {
-                Label("本机订阅", systemImage: "waveform.path.ecg").font(.headline)
-                Spacer()
-                Text("选择设备以固定当前记录").foregroundStyle(.secondary).font(.callout)
-            }
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                VStack(spacing: 3) {
-                    watchRow(nil, nil).foregroundStyle(.secondary).font(.callout)
-                    ForEach(model.records) { record in
-                        let stats = model.health(record.id)
-                        let chosen = record.id == workspace.snapshot?.node
-                        Button {
-                            model.freeze(record.id)
-                        } label: {
-                            watchRow(record, stats)
-                                .background(chosen ? Color.accentColor.opacity(0.10) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 7))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).disabled(stats?.retained == 0 || stats == nil || workspace.busy)
-                        .help("查看\(model.title(record))的订阅回放")
-                    }
-                }
-            }
-            Text("报告按收到的批次计数，值不变也可能上报。离线和恢复只按本机收到的连接状态统计。")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func watchRow(_ record: DeviceRecord?, _ stats: WatchHealth?) -> some View {
-        func count(_ key: KeyPath<WatchHealth, Int>, _ heading: String) -> String {
-            stats.map { String($0[keyPath: key]) } ?? (record == nil ? heading : "—")
-        }
-        let recoveries = stats.map { "\($0.offlineEvents) / \($0.recoveries)" } ?? (record == nil ? "离线 / 恢复" : "—")
-        let last = stats?.lastReportMS.map { Date(epochMS: $0).formatted(date: .omitted, time: .standard) }
-        return HStack(spacing: 8) {
-            HStack(spacing: 7) {
-                if let record {
-                    Circle().fill(stats?.state == "reachable" ? .green : (stats?.state == "unreachable" ? .orange : Color.secondary))
-                        .frame(width: 8, height: 8)
-                        .accessibilityLabel(stats?.state == "reachable" ? "订阅在线" : (stats?.state == "unreachable" ? "离线" : "待确认"))
-                    Text(model.title(record)).fontWeight(record.id == workspace.snapshot?.node ? .semibold : .regular)
-                } else { Text("设备") }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            Text(count(\.reports, "报告")).frame(width: 60, alignment: .trailing)
-            Text(count(\.changes, "值变化")).frame(width: 58, alignment: .trailing)
-            Text(recoveries).frame(width: 82, alignment: .trailing)
-            Text(count(\.retained, "保留")).frame(width: 58, alignment: .trailing)
-            Text(last ?? (record == nil ? "最近报告" : (stats == nil ? "已暂停" : "等待上报")))
-                .frame(width: 95, alignment: .trailing)
-        }.monospacedDigit().lineLimit(1).padding(.horizontal, 9).padding(.vertical, 5)
-    }
 }
 
 struct ReplayClock {
@@ -161,10 +117,19 @@ private struct ReplayInspector: View {
                 }
                 Button("清除视图") { workspace.clear() }.disabled(workspace.busy)
             }
-            Text("固定于 \(ReplayClock.full(snapshot.trace.capturedMS))  ·  回放 JSON 含时间与读数，仅在导出时写入文件。")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if snapshot.trace.evicted > 0 {
-                Label("已覆盖 \(snapshot.trace.evicted) 条早期记录。仅分析当前保留部分。", systemImage: "info.circle")
+            if let archive = workspace.archive {
+                ArchiveNavigator(workspace: workspace, archive: archive, first: snapshot.trace.evicted + 1)
+                    .disabled(workspace.busy)
+            } else {
+                Text("固定于 \(ReplayClock.full(snapshot.trace.capturedMS))  ·  回放 JSON 含时间与实际读数。")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if snapshot.trace.archiveRange != nil {
+                    Text("归档片段 #\(snapshot.trace.evicted + 1) – #\(snapshot.trace.evicted + snapshot.trace.events.count)")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            if snapshot.trace.unavailablePrefix > 0 {
+                Label("订阅早期有 \(snapshot.trace.unavailablePrefix) 条记录已被覆盖，无法回放。", systemImage: "info.circle")
                     .foregroundStyle(.orange)
             }
             if snapshot.reversed {
@@ -185,7 +150,7 @@ private struct ReplayInspector: View {
                 }
             }
             if workspace.tab == 2 {
-                ReplaySignals(events: snapshot.signals)
+                ReplaySignals(activity: snapshot.activity).id(snapshot.id)
             } else if let channel = workspace.channel, let plot = workspace.plot, !snapshot.reversed {
                 if workspace.tab == 1 {
                     ReplayHistoryPanel(workspace: workspace, channel: channel)
@@ -200,26 +165,53 @@ private struct ReplayInspector: View {
 }
 
 private struct ReplaySignals: View {
-    let events: [TraceEntry]
+    let activity: TraceActivity
+    @ViewState private var filter = 0
+
+    private var events: [ActivitySignal] {
+        switch filter {
+        case 1: return activity.signals.filter { [.online, .offline, .unknown].contains($0.kind) }
+        case 2: return activity.signals.filter { [.rise, .fall, .uptime].contains($0.kind) }
+        case 3: return activity.signals.filter { $0.kind == .power }
+        case 4: return activity.signals.filter { [.event, .invalid].contains($0.kind) }
+        default: return activity.signals
+        }
+    }
+
     var body: some View {
+        let counts = activity.counts
+        let events = self.events
+        HStack {
+            Picker("筛选", selection: $filter) {
+                Text("全部").tag(0)
+                Text("连接").tag(1)
+                Text("重启与运行时长").tag(2)
+                Text("开关").tag(3)
+                Text("事件与失效").tag(4)
+            }.fixedSize()
+            Spacer()
+            Text("\(events.count) 条").foregroundStyle(.secondary)
+        }
+        Text("重启计数增加 \(counts.counterRises) 次 · 运行时长回退 \(counts.uptimeDrops) 次 · 开关变化 \(counts.switches) 次")
+            .font(.callout).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+        if counts.counterRises + counts.counterFalls + counts.uptimeDrops > 0 {
+            Label("这里按本机收到的变化分别计数。多条记录可能指向同一次重启，上报时间可能晚于实际发生时间。", systemImage: "info.circle")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
         if events.isEmpty {
-            Text("本段未收到连接状态、设备事件或属性不可用报告。").foregroundStyle(.secondary)
+            Text("当前片段没有符合条件的记录。").foregroundStyle(.secondary)
         } else {
             ScrollView {
                 LazyVStack(spacing: 10) {
-                    ForEach(events.reversed()) { item in
+                    ForEach(events.reversed()) { signal in
+                        let item = signal.item
                         HStack {
                             Text("#\(item.sequence)").frame(width: 60, alignment: .leading).foregroundStyle(.secondary)
                             Text(ReplayClock.full(item.timeMS)).foregroundStyle(.secondary)
                             Spacer()
-                            if let state = item.state {
-                                Text(["reachable": "在线", "unreachable": "离线"][state] ?? "连接未知")
-                                    .foregroundStyle(state == "reachable" ? Color.green : .orange)
-                            } else if let ch = item.channel {
-                                Text("\(ch.label) 不可用").foregroundStyle(.orange)
-                            } else if let ep = item.endpoint, let cluster = item.cluster, let event = item.event {
-                                Text("EP \(ep) · 集群 \(cluster) · 事件 \(event)")
-                            }
+                            Text(signal.description)
+                                .foregroundStyle(signal.kind == .online ? Color.green :
+                                    ([.event, .power].contains(signal.kind) ? .primary : .orange))
                         }.monospacedDigit().accessibilityElement(children: .combine)
                     }
                 }

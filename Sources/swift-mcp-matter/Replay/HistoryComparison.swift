@@ -70,6 +70,18 @@ struct HistoryMatch: Identifiable, Sendable {
 }
 
 struct HistoryComparison: Sendable {
+    /// HA's last row may be an old state change. It does not establish that
+    /// observation continued through the time the CSV was downloaded.
+    struct Coverage: Encodable, Sendable {
+        let matterBefore, matterAfter, haBefore, haAfter: Int
+        var outside: Int { matterBefore + matterAfter + haBefore + haAfter }
+        var note: String {
+            "共同区间外还有本机 \(matterBefore + matterAfter) 次、HA \(haBefore + haAfter) 次变化，未计入匹配。HA 的末行可能早于导出时间。"
+        }
+        var json: [String: Int] {
+            ["matter_before": matterBefore, "matter_after": matterAfter, "ha_before": haBefore, "ha_after": haAfter]
+        }
+    }
     static let note = "时间差为 HA 记录时间减去本机接收时间。两端时钟、采样和处理均会影响结果，不能据此确定网络延迟或控制来源。"
     let channel: TraceChannel
     let window: Int
@@ -77,6 +89,8 @@ struct HistoryComparison: Sendable {
     let end: Int
     let evicted: Int
     let gaps: Int
+    let coverage: Coverage
+    let span: HistoryInput.Span?
     let rows: [HistoryMatch]
     let matched: Int
     let unmatchedMatter: Int
@@ -86,14 +100,14 @@ struct HistoryComparison: Sendable {
     let maxAbsolute: Int?
 
     init(trace: WatchTrace, channel: TraceChannel, history: HAHistorySeries, windowMS: Int = 2000) throws {
-        try trace.validate()
-        guard !trace.clockReversed else {
-            throw MatterError.invalidArgument("回放中本机时间发生倒退，无法可靠对照")
-        }
+        try self.init(input: HistoryInput(trace: trace), channel: channel, history: history, windowMS: windowMS)
+    }
+
+    init(input: HistoryInput, channel: TraceChannel, history: HAHistorySeries, windowMS: Int = 2000) throws {
         guard (1...30_000).contains(windowMS) else {
             throw MatterError.invalidArgument("允许的时间差范围为 1–30000 毫秒")
         }
-        guard let spec = channel.spec, let first = trace.events.first(where: { $0.channel == channel }),
+        guard let spec = channel.spec, let first = input.events.first(where: { $0.channel == channel }),
               let head = history.points.first, let tail = history.points.last else {
             throw MatterError.invalidArgument("回放中没有该端点和测量项，请检查选择")
         }
@@ -101,14 +115,15 @@ struct HistoryComparison: Sendable {
             throw MatterError.invalidArgument("二值状态与数字不能互比。请确认 HA 实体和测量单位。")
         }
         let begin = max(first.timeMS, head.timeMS)
-        let finish = min(trace.capturedMS, tail.timeMS)
+        let finish = min(input.capturedMS, tail.timeMS)
         guard finish > begin else { throw MatterError.invalidArgument("两份记录没有共同时间段，请检查时区和 HA 导出范围") }
 
         self.channel = channel
         window = windowMS
         start = begin
         end = finish
-        evicted = trace.evicted
+        evicted = input.unavailablePrefix
+        span = input.span
 
         // A float produced by arithmetic may be an adjacent representation of
         // the same wire value. Snap only within two ULPs of a representable
@@ -119,16 +134,21 @@ struct HistoryComparison: Sendable {
             return abs(exact - value) <= 2 * max(exact.ulp, value.ulp) ? exact : value
         }
         var local = Transitions()
-        for entry in trace.events {
+        for entry in input.events {
+            if entry.sequence.isMultiple(of: 4096) { try Task.checkCancellation() }
             if entry.state == "unreachable" { local.accept(nil, at: entry.timeMS) }
             else if entry.channel == channel {
                 local.accept(canonical(entry.value), at: entry.timeMS, initial: entry.kind == "initial")
             }
         }
-        local.close(at: trace.capturedMS)
+        local.close(at: input.capturedMS)
         var remote = Transitions()
         for point in history.points { remote.accept(canonical(point.value), at: point.timeMS) }
         remote.close(at: tail.timeMS)
+        coverage = Coverage(matterBefore: local.changes.prefix { $0.time < begin }.count,
+                            matterAfter: local.changes.reversed().prefix { $0.time > finish }.count,
+                            haBefore: remote.changes.prefix { $0.time < begin }.count,
+                            haAfter: remote.changes.reversed().prefix { $0.time > finish }.count)
         let interruptions = (local.gaps + remote.gaps).filter { $0.overlaps(begin...finish) }
         gaps = interruptions.count
         let pairs = Self.align(local.changes, remote.changes, gaps: interruptions, period: begin...finish,
@@ -244,8 +264,9 @@ struct HistoryComparison: Sendable {
 
     var summary: [String: Any] {
         let counts = Dictionary(grouping: rows, by: \.status).mapValues(\.count)
-        return ["endpoint": channel.endpoint, "key": channel.key, "unit": channel.unit,
+        var data: [String: Any] = ["endpoint": channel.endpoint, "key": channel.key, "unit": channel.unit,
                 "window_ms": window, "from_ms": start, "to_ms": end, "evicted": evicted,
+                "outside_overlap": coverage.json,
                 "matter_changes": matched + unmatchedMatter, "ha_changes": matched + unmatchedHA, "matched": matched,
                 "unmatched_matter": unmatchedMatter, "unmatched_ha": unmatchedHA,
                 "matter_only": counts[.matterOnly, default: 0], "ha_only": counts[.haOnly, default: 0],
@@ -253,6 +274,8 @@ struct HistoryComparison: Sendable {
                 "gaps": gaps, "near_gap": counts[.unavailable, default: 0],
                 "median_delta_ms": signedMedian as Any, "p95_abs_ms": p95Absolute as Any,
                 "max_abs_ms": maxAbsolute as Any, "note": Self.note]
+        if let span { data["recording"] = span.json }
+        return data
     }
 
     var markdown: String {
@@ -267,6 +290,8 @@ struct HistoryComparison: Sendable {
                      "仅匹配 \(window) ms 内前后值相同、双向唯一且顺序一致的变化。首条读数和中断后的初始值不算变化。", "",
                      "| 项目 | 数量 |", "| --- | ---: |"]
         for (label, key) in keys { lines.append("| \(label) | \(values[key] as? Int ?? 0) |") }
+        if let span { lines += ["", span.label] }
+        if coverage.outside > 0 { lines += ["", coverage.note] }
         let median = signedMedian.map { $0.formatted() } ?? "—"
         lines += ["", "未匹配按两端各自计数。同一次变化超过窗口时，两端可能各留一条记录。", "",
                   "时间差中位数 \(median) ms，绝对时间差 P95 为 \(p95Absolute.map { $0.formatted() } ?? "—") ms。",

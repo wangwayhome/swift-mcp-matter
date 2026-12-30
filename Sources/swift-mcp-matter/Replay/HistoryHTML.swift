@@ -130,9 +130,9 @@ function render(){
  track=report.tracks[active];frame=track.frames.find(v=>v.window===width);points=frame.offsets;
  Array.from($("tabs").children).forEach((b,i)=>b.setAttribute("aria-pressed",i===active?"true":"false"));
  $("window").value=String(width);
- text("caption",track.label+"　·　共同观测 "+duration(track.duration)+"　·　横轴从共同时间段起点计时");
+ text("caption",[track.label,report.recording,"共同观测 "+duration(track.duration),"横轴从共同时间段起点计时"].filter(Boolean).join("　·　"));
  const n=points.length;
- text("paired",n.toLocaleString());text("total","本机 "+frame.local+" 次 · HA "+frame.remote+" 次");
+ text("paired",n.toLocaleString());text("total","区间内 本机 "+frame.local+" 次 · HA "+frame.remote+" 次");
  text("apart",(frame.local-n)+" / "+(frame.remote-n));
  text("median",ms(frame.median));text("p95",ms(frame.p95));
  biggest=0;
@@ -140,6 +140,8 @@ function render(){
  text("peak",n?"最大绝对值 "+ms(Math.abs(points[biggest][1])):"没有可用样本");
  text("note","正值表示 HA 记录较晚。两端时钟、上报和处理都可能影响结果，不能据此确定网络延迟或控制来源。");
  const warnings=[];
+ const c=track.coverage,localOutside=c.matterBefore+c.matterAfter,haOutside=c.haBefore+c.haAfter;
+ if(localOutside+haOutside)warnings.push("共同区间之外，本机另有 "+localOutside+" 次、HA 另有 "+haOutside+" 次变化，未计入匹配。HA 的末行可能早于导出时间");
  if(track.evicted)warnings.push("订阅早期已覆盖 "+track.evicted+" 条记录");
  if(track.gaps)warnings.push("有 "+track.gaps+" 段不可用记录");
  if(!n)warnings.push("本窗口没有可唯一匹配的变化");

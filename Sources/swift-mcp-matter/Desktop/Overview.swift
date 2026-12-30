@@ -39,7 +39,13 @@ struct Overview: View {
                         .help("只读核对本机设备的控制器名额和厂商")
                 }
                 HStack(spacing: 8) {
-                    Label("\(model.records.filter { model.live($0.id) }.count) 台订阅中", systemImage: "waveform.path.ecg")
+                    Button {
+                        model.selected = .replay
+                    } label: {
+                        let overview = model.overview()
+                        Label("\(overview.rows.count) 台订阅中 · 保留 \(overview.retained) 条", systemImage: "waveform.path.ecg")
+                            .monospacedDigit().lineLimit(1)
+                    }.buttonStyle(.link).help("查看各设备的订阅计数与回放")
                     Divider().padding(.horizontal, 5)
                     Label("\(model.records.filter { $0.readOnly == true }.count) 台只读", systemImage: "lock")
                     Divider().padding(.horizontal, 5)

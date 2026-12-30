@@ -2,6 +2,10 @@ import Foundation
 import MCP
 
 enum MatterMCPServer {
+    // Captured at registration time. A schema check cannot forward into the
+    // running desktop, initialize a fabric or execute any tool body.
+    @TaskLocal static var schemaOnly = false
+
     static func run(transport: StdioTransport = StdioTransport()) async throws {
         let controller = MatterController.shared
         let server = Server(

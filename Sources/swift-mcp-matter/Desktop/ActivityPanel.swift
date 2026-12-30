@@ -23,7 +23,7 @@ struct ActivityPanel: View {
                     Task { await model.toggleWatch(id); busy = false }
                 }.disabled(busy)
             }
-            Text("这里显示最近 \(EventBuffer.capacity) 条。回放可检查最多 16,384 条。请在停止订阅前导出需要的历史。")
+            Text("这里显示最近 \(EventBuffer.capacity) 条。要保留更早的记录，可在「订阅回放」中启动连续归档。暂停订阅会结束该设备的桌面归档。")
                 .font(.callout).foregroundStyle(.secondary)
             if let device = model.devices[id] {
                 ForEach(device.statusEndpoints) { ep in

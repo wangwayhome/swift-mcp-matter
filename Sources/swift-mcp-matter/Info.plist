@@ -7,9 +7,9 @@
 	<key>CFBundleName</key>
 	<string>swift-mcp-matter</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.1.0</string>
+	<string>1.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>1.1.0</string>
+	<string>1.2.0</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>swift-mcp-matter 需要蓝牙，以便配对尚未入网的 Matter 设备。</string>
 	<key>NSBonjourServices</key>

@@ -83,6 +83,17 @@ private func series(_ values: [(Int, Int?)]) throws -> HAHistorySeries {
     #expect(try HistoryComparison(trace: a, channel: temp, history: c).matched == 0)
 }
 
+@Test func quietEntityExposesChangesOutsideBothEndsOfOverlap() throws {
+    let local = sampleTrace([(3000, 1), (4000, 2), (16000, 1)])
+    let ha = try series([(0, 3), (2000, 1), (4010, 2), (9000, 1)])
+    let comparison = try HistoryComparison(trace: local, channel: temp, history: ha)
+    #expect(comparison.coverage.haBefore == 1 && comparison.coverage.matterAfter == 1)
+    #expect(comparison.coverage.outside == 2)
+    #expect(comparison.matched == 1 && comparison.unmatchedHA == 1 && comparison.unmatchedMatter == 0)
+    #expect(comparison.markdown.contains("共同区间外"))
+    #expect(comparison.summary["outside_overlap"] as? [String: Int] == comparison.coverage.json)
+}
+
 @Test func crossingPairsAndWindowEdgesStayUnconfirmed() throws {
     let a = sampleTrace([(0, 1), (5000, 2), (5100, 3), (5200, 1), (19_990, 2)])
     let b = try series([(0, 2), (5000, 3), (5100, 1), (5200, 2), (20_000, 2)])

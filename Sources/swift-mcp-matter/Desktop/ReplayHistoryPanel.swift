@@ -7,6 +7,10 @@ struct ReplayHistoryPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if let archive = workspace.archive {
+                Label("对照使用归档中全部 \(archive.stats.count) 条记录。翻页只改变曲线和事件列表。", systemImage: "archivebox")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 12) {
                 Button(workspace.history == nil ? "导入 HA 历史 CSV…" : "更换 CSV…", systemImage: "doc.badge.plus") {
                     workspace.importHistory()
@@ -44,6 +48,12 @@ struct ReplayHistoryPanel: View {
             }
             if let report = workspace.comparison, let plot = workspace.offsetPlot {
                 Divider()
+                Text("共同区间  \(ReplayClock.full(report.start)) – \(ReplayClock.full(report.end))")
+                    .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                if report.coverage.outside > 0 {
+                    Label(report.coverage.note, systemImage: "info.circle")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 16) {
                     metric("唯一匹配", String(report.matched))
                     metric("未匹配 · 本机 / HA", "\(report.unmatchedMatter) / \(report.unmatchedHA)")

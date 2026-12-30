@@ -1,6 +1,12 @@
 import Foundation
 
-struct WatchHealth: Sendable {
+struct WatchHealth: Sendable, Decodable {
+    enum CodingKeys: String, CodingKey {
+        case startedMS = "started_ms", lastReportMS = "last_report_ms", lastChangeMS = "last_change_ms"
+        case state, reports, changes, latest, recoveries, activity, offlineEvents = "offline_events"
+        case unavailableSinceMS = "unavailable_since_ms", longestReportGapMS = "longest_report_gap_ms"
+        case clockReversed = "clock_reversed"
+    }
     let startedMS: Int
     var lastReportMS: Int?
     var lastChangeMS: Int?
@@ -13,6 +19,8 @@ struct WatchHealth: Sendable {
     var longestReportGapMS = 0
     var clockReversed = false
     var latest = 0
+    // Absent on a 1.1 desktop. Do not turn missing counters into measured zeros.
+    var activity: ActivityCounts? = ActivityCounts()
     var retained: Int { min(latest, WatchTrace.capacity) }
     var evicted: Int { latest - retained }
 
@@ -22,12 +30,12 @@ struct WatchHealth: Sendable {
          "offline_events": offlineEvents, "recoveries": recoveries,
          "unavailable_since_ms": unavailableSinceMS as Any, "longest_report_gap_ms": longestReportGapMS,
          "clock_reversed": clockReversed, "latest": latest, "retained": retained, "evicted": evicted,
-         "capacity": WatchTrace.capacity]
+         "capacity": WatchTrace.capacity, "activity": activity?.json as Any]
     }
 }
 
-struct TimelinePage: Sendable, Encodable {
-    let format = 1
+struct TimelinePage: Sendable, Codable {
+    private(set) var format = 1
     let startedMS: Int
     let capturedMS: Int
     let clockWarning: Bool
@@ -50,6 +58,8 @@ struct WatchJournal {
     private(set) var recent = EventBuffer()
     private(set) var health: WatchHealth
     private var slots: [TraceEntry] = []
+    private var activity = ActivityDetector()
+    private var episodes = AvailabilityEpisodes()
     private var lastTime: Int
 
     init(started: Date = Date()) {
@@ -74,13 +84,13 @@ struct WatchJournal {
     mutating func updateState(_ state: String, at date: Date = Date()) {
         guard health.state != state else { return }
         health.state = state
-        if state == "unreachable", health.unavailableSinceMS == nil {
-            health.unavailableSinceMS = date.epochMS
-            health.offlineEvents += 1
-        } else if state == "reachable", health.unavailableSinceMS != nil {
-            health.unavailableSinceMS = nil
-            health.recoveries += 1
+        switch episodes.observe(state) {
+        case .lost: health.unavailableSinceMS = date.epochMS
+        case .recovered: health.unavailableSinceMS = nil
+        case nil: break
         }
+        health.offlineEvents = episodes.offline
+        health.recoveries = episodes.recoveries
         recent.updateState(state, at: date)
         appendLatest()
     }
@@ -104,6 +114,8 @@ struct WatchJournal {
             health.changes += 1
         }
         let item = TraceEntry(event)
+        _ = activity.observe(item)
+        health.activity = activity.counts
         if slots.count < WatchTrace.capacity {
             slots.append(item)
         } else {

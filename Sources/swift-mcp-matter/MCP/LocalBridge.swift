@@ -75,17 +75,41 @@ final class LocalBridge {
         unlink(Self.path)
     }
 
-    static func forwardIfAvailable() async throws -> Bool {
+    private static func desktopSocket() throws -> Int32? {
         var item = stat()
-        guard lstat(path, &item) == 0, item.st_uid == geteuid(), item.st_mode & S_IFMT == S_IFSOCK else { return false }
+        guard lstat(path, &item) == 0, item.st_uid == geteuid(), item.st_mode & S_IFMT == S_IFSOCK else { return nil }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw MatterError.storage("无法连接本机控制器") }
-        defer { close(fd) }
+        var connected = false
+        defer { if !connected { close(fd) } }
         guard try address({ Darwin.connect(fd, $0, $1) }) == 0 else {
-            if errno == ECONNREFUSED || errno == ENOENT { return false }
+            if errno == ECONNREFUSED || errno == ENOENT { return nil }
             throw MatterError.storage("连接 Matter Desk 失败")
         }
         guard verifiedPeer(fd) else { throw MatterError.security("本机服务的用户不匹配") }
+        connected = true
+        return fd
+    }
+
+    /// Local capture must never start a fresh standalone fabric as a fallback.
+    static func withDesktop<T: Sendable>(_ action: (Client) async throws -> T) async throws -> T {
+        guard let fd = try desktopSocket() else { throw MatterError.invalidArgument("请先启动 Matter Desk 桌面应用") }
+        defer { close(fd) }
+        let client = Client(name: "matter-desk-recorder", version: AppVersion.current)
+        do {
+            _ = try await client.connect(transport: transport(fd))
+            let result = try await action(client)
+            await client.disconnect()
+            return result
+        } catch {
+            await client.disconnect()
+            throw error
+        }
+    }
+
+    static func forwardIfAvailable() async throws -> Bool {
+        guard let fd = try desktopSocket() else { return false }
+        defer { close(fd) }
         let terminal = StdioTransport()
         let local = transport(fd)
         try await terminal.connect()

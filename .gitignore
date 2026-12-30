@@ -8,4 +8,5 @@ xcuserdata/
 .env
 
 dist/
+*.matterlog
 __pycache__/

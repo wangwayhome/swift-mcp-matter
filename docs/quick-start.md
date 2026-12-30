@@ -1,4 +1,4 @@
-# Matter Desk 1.1.0
+# Matter Desk 1.2.0
 
 适用于本机架构的 macOS 15.4 或更高版本。桌面端和命令行共享同一个本地 Matter 控制器。这是本地 ad hoc 签名版本，未经 Apple 公证。
 
@@ -26,9 +26,10 @@
 
 ## 订阅回放
 
-1. 在侧栏点击「订阅回放」，选一台设备固定当前时间段。切换测量项查看曲线，点「取最新」重新固定。后台仍会接收新报告。
-2. 从 HA「历史」页下载同一时段的实体 CSV。在「HA 历史对照」导入文件，核实端点、实体和单位，点「对照变化」。若要一起查看温湿度，每项完成对照后点「加入联合报告」，再从右上角的「导出」菜单生成 HTML。
-3. 关闭程序前导出需要的回放 JSON。此文件包含读数和时间，应留在本机。详见[回放说明与命令行示例](replay.md)。
+1. 在侧栏点击「订阅回放」查看每台设备的累计、保留、已覆盖条数。选一行固定回放。切换测量项查看曲线，点「取最新」重新固定。后台仍会接收新报告。
+2. 需要长期保存时，选时长并点「开始归档…」，指定本机私有目录中的新文件。点「停止归档」会再读取一次。用「打开归档…」重看，通过「导出」生成活动报告。详见[订阅统计与归档](archives.md)。
+3. 从 HA「历史」页下载同一时段的实体 CSV。在「HA 历史对照」导入文件，核实端点、实体和单位，点「对照变化」。打开归档时，程序对照整份已读取的归档。每项完成对照后点「加入联合报告」，再从右上角的「导出」菜单生成 HTML。
+4. 只需要一个片段时，导出回放 JSON。回放和归档都含读数和实际时间，请留在本机。详见[回放说明与命令行示例](replay.md)。
 
 ## 桌面端
 
@@ -51,7 +52,7 @@ python3 Scripts/verify.py
 python3 Scripts/verify.py --live --profiles --report matter-check.json
 ~~~
 
-报告文件名需未被占用。增加 --controllers 参数可选查厂商占用数量。启动桌面端后可用 `python3 Scripts/verify.py --multi` 验证并发会话与订阅隔离。`./swift-mcp-matter --inspect-ha 文件.json` 支持独立离线分析。无需 Home Assistant 令牌。
+报告文件名需未被占用。默认检查通过 `--schema-only` 读取本机工具定义，拒绝工具调用。真机验收请使用与运行中的桌面端版本一致的命令行程序。增加 `--controllers` 参数可选查厂商占用数量。启动桌面端后可用 `python3 Scripts/verify.py --multi` 验证并发会话与订阅隔离。`./swift-mcp-matter --inspect-ha 文件.json` 支持独立离线分析。无需 Home Assistant 令牌。
 
 批量验收可以执行 `python3 Scripts/verify.py --profiles --stability-rounds 3 --interval-seconds 5 --report check.json`。这会新增一条本机稳定性记录，报告按同一序号列出设备检查和每轮采样。
 

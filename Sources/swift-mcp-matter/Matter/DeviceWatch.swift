@@ -98,7 +98,10 @@ final class DeviceWatch: NSObject, MTRDeviceDelegate, @unchecked Sendable {
     func snapshot() -> WatchTrace { lock.withLock { journal.trace() } }
 
     func timeline(after: Int, through: Int?, limit: Int) throws -> TimelinePage {
-        try lock.withLock { try journal.page(after: after, through: through, limit: limit) }
+        try lock.withLock {
+            guard !stopped else { throw MatterError.invalidArgument("本次订阅已结束") }
+            return try journal.page(after: after, through: through, limit: limit)
+        }
     }
 
     func device(_ device: MTRDevice, stateChanged state: MTRDeviceState) {

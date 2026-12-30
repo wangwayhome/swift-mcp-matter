@@ -1,14 +1,21 @@
 # swift-mcp-matter
 
-[中文](#中文) · [English](#english)
+[中文](#中文) · [English](#english) · [桌面效果图 / Screenshots](docs/screenshots.md)
 
 ---
 
 ## 中文
 
-**Matter Desk 1.1.0** 包含一个 macOS 桌面应用和 35 个 MCP 工具。两者共用系统 `Matter.framework` 和本机独立的 Fabric，在局域网内管理设备。
+**Matter Desk 1.2.0** 包含一个 macOS 桌面应用和 36 个 MCP 工具。两者共用系统 `Matter.framework` 和本机独立的 Fabric，在局域网内管理设备。
 
-[桌面端快速上手](docs/quick-start.md) · [订阅回放与 HA 历史对照](docs/replay.md) · [真机验收与边界](docs/hardware-verification.md)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
+  <img src="docs/screenshots/overview.png" alt="Matter Desk 设备总览，按房间和 MCP 权限筛选设备，查看灯光、温湿度和控制器名额">
+</picture>
+
+*设备总览使用演示数据。* [查看灯光控制、订阅回放和验收中心截图 →](docs/screenshots.md)
+
+[桌面端快速上手](docs/quick-start.md) · [订阅统计与归档](docs/archives.md) · [订阅回放与 HA 历史对照](docs/replay.md) · [真机验收与边界](docs/hardware-verification.md)
 
 [构建](#构建) · [接入 Codex](#接入-codex) · [用自然语言开关灯](#用自然语言开关灯) · [接入 Cursor](#接入-cursor) · [配对设备](#配对局域网设备) · [工具列表](#mcp-工具)
 
@@ -18,7 +25,8 @@
 - 用二维码内容或手动配对码做 commissioning / Multi-Admin 配对
 - 按端点查看设备类型、集群、属性、命令、固件、网络和控制器名额
 - 显示温湿度、占用、门磁、电池、功率和电能等读数，支持实时订阅与曲线
-- 回放单台设备最近 16,384 条订阅记录，将变化与 HA 导出的历史 CSV 逐项对照，导出离线交互报告
+- 查看每台设备的累计、保留和已覆盖条数，回放最近 16,384 条。主动开启连续归档后，每份文件最多记录 262,144 条
+- 查看重启计数、运行时长回退和开关变化。将整份归档或回放片段与 HA 历史 CSV 逐项对照，导出离线交互报告
 - 控制开关、亮度、色温、色彩、窗帘、风机和温控器，为每台设备单独设置桌面与 MCP 权限
 - 多设备定时采样，记录连接恢复、响应耗时及状态变化，在升级前后对比能力，核对 HA 诊断缓存
 - 执行只读验收和可恢复的灯光测试，导出 JSON 或 Markdown 报告
@@ -54,7 +62,8 @@ python3 Scripts/verify.py
 python3 Scripts/verify.py --multi --controllers --profiles --report .build/check.json
 ~~~
 
-- `verify.py` 默认只检查协议和工具定义。`--live` 读取已配对设备并执行只读验收，`--multi` 还检查并发订阅隔离，`--controllers` 另查厂商授权统计，`--profiles` 将能力清单与独立的 Inspector 读数逐项对比。可选 `--stability-rounds 3 --interval-seconds 5` 进行额外三轮采样并保留本机记录。报告需使用新的路径。脚本不发送控制命令。
+- 进入「订阅回放」查看计数，选中设备后可开始连续归档。也可在桌面端运行期间执行 `.build/release/swift-mcp-matter --watch-summary`，按当前设备列表序号查看统计。归档含真实时间和读数，请留在本机。
+- `verify.py` 默认用 `--schema-only` 检查本机二进制的协议和工具定义。真机验收时，桌面与命令行版本需一致。`--live` 读取已配对设备并执行只读验收，`--multi` 还检查并发订阅隔离，`--controllers` 另查厂商授权统计，`--profiles` 将能力清单与独立的 Inspector 读数逐项对比。可选 `--stability-rounds 3 --interval-seconds 5` 进行额外三轮采样并保留本机记录。报告需使用新的路径。脚本不发送控制命令。
 - 点击「设备总览 → 控制器总览」可一次核对各台设备的授权、剩余名额和本机所在分组。支持筛选已满设备和导出匿名序号表。列表数量与设备报告不符时，保留未核实状态。
 - 在应用中按 ⌘O，或执行 `.build/release/swift-mcp-matter --inspect-ha 设备诊断.json`，可离线查看 HA 导出的单台设备诊断。文件中的节点号不可用于本机控制。选择本机设备并点击「比对实时读数」才会发起网络读取，缓存差异无法证明当前异常。
 - 在「验收中心」查看稳定性曲线和历史报告。导出逐轮 JSON 后，运行 `python3 Scripts/stability_report.py run.json report.html` 即可离线查看交互图表、峰值和异常。在某台设备「基线对比」保存、导入或比较版本清单。`--compare-profiles before.json after.json` 可以离线对比。详见[验收中心使用说明](docs/lab.md)。
@@ -143,7 +152,8 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 | `preview_target` | 预览候选端点和只读限制，无控制指令 |
 | `watch_device` | 在当前会话开启设备订阅 |
 | `get_events` | 按 `after` 游标读取最近 256 条，建议同时传 `watch_id` |
-| `get_watch_health` | 获取订阅的报告数、值变化、离线、恢复、保留与覆盖数量 |
+| `get_watch_overview` | 只汇总本会话已加入的订阅，包括计数、容量和预计写满时间。不会新增订阅 |
+| `get_watch_health` | 获取订阅的报告数、值变化、离线、恢复、重启计数变化、保留与覆盖数量 |
 | `get_watch_timeline` | 使用 `watch_id` 和 `through` 分页读取回放，每页最多 512 条 |
 | `compare_ha_history` | 将 `--ha-history-reference` 输出与本次订阅中指定测量项的变化对照 |
 | `stop_watch` | 停止当前会话的监听 |
@@ -181,7 +191,9 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 
 ## English
 
-**Matter Desk 1.1.0** combines a native macOS app and 35 MCP tools. Both use Apple's `Matter.framework` and one local fabric to manage devices over the LAN. [Hardware verification](docs/hardware-verification.md) covers the tested devices and limitations.
+**Matter Desk 1.2.0** combines a native macOS app and 36 MCP tools. Both use Apple's `Matter.framework` and one local fabric to manage devices over the LAN. [Hardware verification](docs/hardware-verification.md) covers the tested devices and limitations.
+
+[View desktop screenshots](docs/screenshots.md) showing device status, light controls, subscription replay and stability tests with sample data.
 
 [Build](#build) · [Codex](#connect-codex) · [Light control](#control-a-light-with-natural-language) · [Cursor](#use-with-cursor) · [Commissioning](#commission-lan-devices) · [Tools](#mcp-tools)
 
@@ -191,7 +203,8 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 - Commission devices with a QR payload or manual pairing code, including Multi-Admin sharing
 - Inspect types, endpoints, clusters, attributes, commands, firmware, network diagnostics and fabric capacity
 - Subscribe to temperature, humidity, occupancy, contact, battery, power and energy readings
-- Replay up to 16,384 events per device, compare changes with Home Assistant History CSV exports and build [offline interactive reports](docs/replay.md#command-line)
+- Check per-device counts and replay the latest 16,384 records. Start a [local recording](docs/archives.md#command-line) to keep up to 262,144 records per file
+- Review reboot counters, uptime drops and switch changes. Compare a full recording or a snapshot with Home Assistant History CSV exports in [offline interactive reports](docs/replay.md#command-line)
 - Control lights, outlets, window coverings, fans and thermostats with separate per-device desktop and MCP permissions
 - Monitor reachability and latency across devices, compare hardware profiles and check cached HA data against fresh Matter reads
 - Run read-only checks and opt-in light tests with restoration checks, then export JSON or Markdown
@@ -227,7 +240,8 @@ python3 Scripts/verify.py
 python3 Scripts/verify.py --multi --controllers --profiles --report .build/check.json
 ~~~
 
-- The default check only inspects the protocol and schemas. `--live` checks paired devices, `--multi` tests concurrent sessions and `--controllers` checks fabric counts by vendor. Add `--profiles` to cross-check profile fields against fresh Inspector queries. Use `--stability-rounds 3 --interval-seconds 5` for three additional rounds with local history. Supply a new path for each report. These checks never send control commands.
+- Open 订阅回放 or run `.build/release/swift-mcp-matter --watch-summary` with the desktop running. Recordings include actual readings and timestamps. Keep them private.
+- The default check uses `--schema-only` to inspect this executable's protocol and schemas. Use matching desktop and CLI versions for live verification. `--live` checks paired devices, `--multi` tests concurrent sessions and `--controllers` checks fabric counts by vendor. Add `--profiles` to cross-check profile fields against fresh Inspector queries. Use `--stability-rounds 3 --interval-seconds 5` for three additional rounds with local history. Supply a new path for each report. These checks never send control commands.
 - Open 设备总览 → 控制器总览 to check controller vendors, capacity and the local controller across devices. Filter for full devices or export a numbered Markdown table without device names or identifiers. Inconsistent counts are marked as unverified.
 - Use ⌘O in the app or run `.build/release/swift-mcp-matter --inspect-ha diagnostic.json` for an offline view of a single HA Matter device export. The app can then compare against a manually selected device. A stale cache cannot establish a sync fault.
 - Use 验收中心 for stability charts and recent runs. Run `python3 Scripts/stability_report.py run.json report.html` for an offline interactive chart of an exported run with sample details. Open 基线对比 on a device to save, import or compare capability profiles. `--compare-profiles before.json after.json` runs offline. [Lab examples](docs/lab.md#examples) include MCP arguments and interpretation.
@@ -316,7 +330,8 @@ Each controller manages its own fabric, so the same device can have different no
 | `preview_target` | Preview target selection and restrictions without a write |
 | `watch_device` | Subscribe within this session |
 | `get_events` | Page the latest 256 events with `after` and optional `watch_id` |
-| `get_watch_health` | Check report counts, changes, reachability transitions and retention |
+| `get_watch_overview` | Summarize watches already joined by this session, including counts, capacity and time estimates |
+| `get_watch_health` | Check report counts, changes, reachability transitions, activity and retention |
 | `get_watch_timeline` | Use `watch_id` and `through` to read up to 512 retained events per page |
 | `compare_ha_history` | Compare a selected channel against `--ha-history-reference` data |
 | `stop_watch` | Stop only this session’s subscription |

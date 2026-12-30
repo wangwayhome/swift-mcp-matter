@@ -41,7 +41,7 @@ install -m 755 Scripts/refresh-trust.py Scripts/verify.py Scripts/stability_repo
 install -m 644 Scripts/stability-report.html "$folder/Scripts/"
 cp LICENSE "$folder/"
 cp docs/quick-start.md "$folder/README.md"
-cp docs/lab.md docs/replay.md "$folder/"
+cp docs/lab.md docs/replay.md docs/archives.md "$folder/"
 for repo in .build/checkouts/*; do
     dependency="$(basename "$repo")"
     dir="$folder/Licenses/$dependency"

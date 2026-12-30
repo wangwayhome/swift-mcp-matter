@@ -46,15 +46,22 @@ enum HistoryReport {
         let duration: Int
         let evicted: Int
         let gaps: Int
+        let coverage: HistoryComparison.Coverage
         let frames: [Frame]
     }
 
     private struct Payload: Encodable {
         let tracks: [Track]
         let window: Int
+        let recording: String?
     }
 
     static func html(trace: WatchTrace, file: HAHistoryFile, selections: [Selection],
+                     preferred: Int = 2000) throws -> String {
+        try html(input: HistoryInput(trace: trace), file: file, selections: selections, preferred: preferred)
+    }
+
+    static func html(input: HistoryInput, file: HAHistoryFile, selections: [Selection],
                      preferred: Int = 2000) throws -> String {
         guard (1...maxTracks).contains(selections.count), Set(selections.map(\.channel)).count == selections.count,
               Set(selections.map(\.entity)).count == selections.count, windows.contains(preferred) else {
@@ -65,18 +72,22 @@ enum HistoryReport {
             let series = try file.series(for: selection.entity)
             var frames = [Frame]()
             var duration = 0, gaps = 0
+            var coverage: HistoryComparison.Coverage?
             for width in windows {
                 try Task.checkCancellation()
-                let result = try HistoryComparison(trace: trace, channel: selection.channel, history: series, windowMS: width)
+                let result = try HistoryComparison(input: input, channel: selection.channel, history: series, windowMS: width)
                 duration = result.end - result.start
+                coverage = result.coverage
                 gaps = result.gaps
                 frames.append(Frame(result))
             }
-            tracks.append(Track(label: selection.channel.label, duration: duration, evicted: trace.evicted, gaps: gaps, frames: frames))
+            guard let coverage else { throw MatterError.invalidArgument("缺少对照窗口") }
+            tracks.append(Track(label: selection.channel.label, duration: duration, evicted: input.unavailablePrefix,
+                                gaps: gaps, coverage: coverage, frames: frames))
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let bytes = try encoder.encode(Payload(tracks: tracks, window: preferred))
+        let bytes = try encoder.encode(Payload(tracks: tracks, window: preferred, recording: input.span?.label))
         let payload = String(decoding: bytes, as: UTF8.self)
         guard !payload.contains("<"), !payload.contains(">"), !payload.contains("&") else {
             throw MatterError.invalidArgument("导出内容无效")
