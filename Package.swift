@@ -35,5 +35,10 @@ let package = Package(
                 ]),
             ]
         ),
+        .testTarget(
+            name: "MatterTests",
+            dependencies: ["swift-mcp-matter"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
     ]
 )

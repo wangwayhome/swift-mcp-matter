@@ -8,6 +8,7 @@ enum MatterJSON {
     }
 
     static func sanitize(_ value: Any) -> Any {
+        if value is NSNull { return NSNull() }
         switch value {
         case let value as String:
             return value
@@ -101,11 +102,11 @@ enum MatterJSON {
             throw MatterError.invalidArgument("command_fields 必须是 JSON 对象")
         }
         let fields: [[String: Any]] = try dictionary.keys.sorted().map { key in
-            guard let tag = Int(key) else {
+            guard let tag = UInt8(key), String(tag) == key else {
                 throw MatterError.invalidArgument("command_fields 的键必须是 Matter 字段编号，例如 \"0\"")
             }
             return [
-                MTRContextTagKey: tag,
+                MTRContextTagKey: NSNumber(value: tag),
                 MTRDataKey: try encodeDataValue(dictionary[key] as Any),
             ]
         }
@@ -119,17 +120,24 @@ enum MatterJSON {
         switch value {
         case is NSNull:
             return [MTRTypeKey: MTRNullValueType]
-        case let value as Bool:
-            return [MTRTypeKey: MTRBooleanValueType, MTRValueKey: value]
-        case let value as Int:
-            if value < 0 {
-                return [MTRTypeKey: MTRSignedIntegerValueType, MTRValueKey: value]
+        case let number as NSNumber:
+            // JSONSerialization bridges both JSON booleans and 0/1 to NSNumber.
+            // A cast to Bool cannot distinguish the wire types on Darwin.
+            let type: String
+            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                type = MTRBooleanValueType
+            } else if CFNumberIsFloatType(number) {
+                guard number.doubleValue.isFinite else { throw MatterError.invalidArgument("不支持非有限数字") }
+                type = MTRDoubleValueType
+            } else {
+                type = number.compare(0) == .orderedAscending ? MTRSignedIntegerValueType : MTRUnsignedIntegerValueType
             }
-            return [MTRTypeKey: MTRUnsignedIntegerValueType, MTRValueKey: value]
-        case let value as Double:
-            return [MTRTypeKey: MTRDoubleValueType, MTRValueKey: value]
+            return [MTRTypeKey: type, MTRValueKey: number]
         case let value as String:
-            if let data = Data(base64Encoded: value), value.count >= 4, Data(base64Encoded: value) != nil, value.range(of: "^[A-Za-z0-9+/=]+$", options: .regularExpression) != nil, data.count > 0 && value.hasSuffix("=") {
+            if value.hasPrefix("base64:") {
+                guard let data = Data(base64Encoded: String(value.dropFirst(7))) else {
+                    throw MatterError.invalidArgument("无效的 base64 字节串")
+                }
                 return [MTRTypeKey: MTROctetStringValueType, MTRValueKey: data]
             }
             return [MTRTypeKey: MTRUTF8StringValueType, MTRValueKey: value]

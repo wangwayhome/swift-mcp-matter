@@ -2,7 +2,7 @@ import Foundation
 
 enum MatterError: LocalizedError {
     case notStarted
-    case invalidPayload(String)
+    case invalidPayload
     case commissioningFailed(String)
     case timeout(String)
     case deviceNotFound(UInt64)
@@ -17,8 +17,8 @@ enum MatterError: LocalizedError {
         switch self {
         case .notStarted:
             return "Matter 控制器尚未启动。"
-        case .invalidPayload(let value):
-            return "无效的配对码或二维码内容：\(value)"
+        case .invalidPayload:
+            return "无效的配对码或二维码内容"
         case .commissioningFailed(let message):
             return "配对失败：\(message)"
         case .timeout(let message):

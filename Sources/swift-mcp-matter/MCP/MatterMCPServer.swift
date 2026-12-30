@@ -2,26 +2,38 @@ import Foundation
 import MCP
 
 enum MatterMCPServer {
-    static func run() async throws {
+    static func run(transport: StdioTransport = StdioTransport()) async throws {
         let controller = MatterController.shared
         let server = Server(
             name: "swift-mcp-matter",
-            version: "0.1.0",
+            version: AppVersion.current,
             instructions: """
             这是运行在 Mac 上的 Matter 控制器。它会创建自己的 Matter fabric。
             已加入 Apple Home 或其他生态的设备，需要先打开配对窗口，再用 commission_device 做 Multi-Admin 配对。
-            控制前先调用 list_devices 获取 node_id。门锁命令需要 confirm=true。
+            先用 list_devices 确认本机节点和只读权限。多端点设备请先 preview_target。
+            控制后检查 verified，灯光验收后检查 restored。门锁和权限变更等敏感命令需要 confirm=true。
+            配对码和网络凭据只应在本机输入，不要复述。
             """
         )
 
+        let owner = UUID()
+        await registerEvents(on: server, controller: controller, owner: owner)
+        await registerEnvironment(on: server, controller: controller)
+        await registerVerification(on: server, controller: controller)
         await registerTools(on: server, controller: controller)
-        Log.info("MCP server starting on stdio")
-        try await server.start(transport: StdioTransport())
-        try await server.waitUntilFinished()
+        await registerInspector(on: server, controller: controller)
+        Log.info("MCP session started")
+        try await server.start(transport: transport)
+        do { try await server.waitUntilFinished() }
+        catch {
+            await controller.disconnect(owner)
+            throw error
+        }
+        await controller.disconnect(owner)
     }
 
     private static func registerTools(on server: Server, controller: MatterController) async {
-        await server.addTool(
+        await server.addCheckedTool(
             Tool(
                 name: "matter_status",
                 description: "查看本机 Matter 控制器、fabric 和已配对节点状态。",
@@ -32,7 +44,7 @@ enum MatterMCPServer {
             try await jsonResult { try await controller.status() }
         }
 
-        await server.addTool(
+        await server.addCheckedTool(
             Tool(
                 name: "list_operational_devices",
                 description: "扫描局域网中已经入网、正在广播的 Matter 设备。这些设备要先打开配对窗口，才能加入本控制器。",
@@ -41,7 +53,7 @@ enum MatterMCPServer {
                     "properties": [
                         "seconds": [
                             "type": "number",
-                            "description": "扫描时长，默认 5 秒，最大 20 秒",
+                            "description": "扫描时长，默认 5 秒，最大 20 秒", "minimum": 1, "maximum": 20,
                         ],
                     ],
                 ],
@@ -52,7 +64,7 @@ enum MatterMCPServer {
             return try await jsonResult { try await controller.listOperational(seconds: seconds) }
         }
 
-        await server.addTool(
+        await server.addCheckedTool(
             Tool(
                 name: "list_commissionable_devices",
                 description: "扫描局域网中处于配对模式的 Matter 设备。已入网设备需要先打开配对窗口。",
@@ -61,7 +73,7 @@ enum MatterMCPServer {
                     "properties": [
                         "seconds": [
                             "type": "number",
-                            "description": "扫描时长，默认 5 秒，最大 20 秒",
+                            "description": "扫描时长，默认 5 秒，最大 20 秒", "minimum": 1, "maximum": 20,
                         ],
                     ],
                 ],
@@ -72,7 +84,7 @@ enum MatterMCPServer {
             return try await jsonResult { try await controller.listCommissionable(seconds: seconds) }
         }
 
-        await server.addTool(
+        await server.addCheckedTool(
             Tool(
                 name: "commission_device",
                 description: "用二维码内容（MT:...）或手动配对码，把 Matter 设备加入本控制器的 fabric。已在其他生态中的设备请先打开配对窗口。",
@@ -85,7 +97,11 @@ enum MatterMCPServer {
                         ],
                         "name": [
                             "type": "string",
-                            "description": "本地备注名，可选",
+                            "description": "本地备注名，可选", "maxLength": 80,
+                        ],
+                        "read_only": [
+                            "type": "boolean", "default": true,
+                            "description": "默认只读。仅对已获授权控制的设备传 false，配对后可在 Matter Desk 修改。",
                         ],
                         "wifi_ssid": [
                             "type": "string",
@@ -113,15 +129,16 @@ enum MatterMCPServer {
                     name: args.string("name"),
                     wifiSSID: args.string("wifi_ssid"),
                     wifiPassword: args.string("wifi_password"),
-                    threadDatasetHex: args.string("thread_dataset_hex")
+                    threadDatasetHex: args.string("thread_dataset_hex"),
+                    readOnly: args.bool("read_only") ?? true
                 )
             }
         }
 
-        await server.addTool(
+        await server.addCheckedTool(
             Tool(
                 name: "list_devices",
-                description: "列出已加入本控制器 fabric 的 Matter 设备，并读取开关、亮度、颜色等状态。",
+                description: "列出已配对设备、固件、能力、可达性、传感器和开关等状态。",
                 inputSchema: emptySchema,
                 annotations: [.readOnly]
             )
@@ -129,7 +146,7 @@ enum MatterMCPServer {
             try await jsonResult { try await controller.listDevices() }
         }
 
-        await server.addTool(
+        await server.addCheckedTool(
             Tool(
                 name: "get_device",
                 description: "读取单个已配对 Matter 设备的详细信息和各 endpoint 状态。",
@@ -149,7 +166,7 @@ enum MatterMCPServer {
             return try await jsonResult { try await controller.inspectDevice(nodeID: nodeID) }
         }
 
-        await server.addTool(
+        await server.addCheckedTool(
             Tool(
                 name: "set_on_off",
                 description: "打开、关闭或切换灯、插座等 On/Off 设备。",
@@ -157,13 +174,14 @@ enum MatterMCPServer {
                     "type": "object",
                     "properties": [
                         "node_id": ["type": "integer"],
-                        "endpoint": ["type": "integer", "description": "可选，默认自动选择支持 On/Off 的 endpoint"],
+                        "endpoint": ["type": "integer", "description": "仅有一个匹配端点时可省略。多路开关必须指定"],
                         "action": ["type": "string", "enum": ["on", "off", "toggle"]],
                     ],
                     "required": ["node_id", "action"],
                 ]
             )
         ) { args, _ in
+            guard args.validEndpoint else { return .error("无效的 endpoint") }
             guard let nodeID = args.uint64("node_id"), let action = args.string("action") else {
                 return .error("缺少 node_id 或 action")
             }
@@ -172,7 +190,7 @@ enum MatterMCPServer {
             }
         }
 
-        await server.addTool(
+        await server.addCheckedTool(
             Tool(
                 name: "set_level",
                 description: "设置支持 Level Control 的灯或插座亮度，范围 0-254。",
@@ -188,6 +206,7 @@ enum MatterMCPServer {
                 ]
             )
         ) { args, _ in
+            guard args.validEndpoint, args.validUInt16("transition_time") else { return .error("无效的端点或过渡时间") }
             guard let nodeID = args.uint64("node_id"), let level = args.uint8("level") else {
                 return .error("缺少 node_id 或 level")
             }
@@ -201,7 +220,7 @@ enum MatterMCPServer {
             }
         }
 
-        await server.addTool(
+        await server.addCheckedTool(
             Tool(
                 name: "set_color",
                 description: "设置彩灯颜色。可传 hue(0-254)+saturation(0-254)，或 color_temperature_mireds。",
@@ -212,12 +231,16 @@ enum MatterMCPServer {
                         "endpoint": ["type": "integer"],
                         "hue": ["type": "integer", "minimum": 0, "maximum": 254],
                         "saturation": ["type": "integer", "minimum": 0, "maximum": 254],
-                        "color_temperature_mireds": ["type": "integer"],
+                        "color_temperature_mireds": ["type": "integer", "minimum": 1, "maximum": 65534],
                     ],
                     "required": ["node_id"],
                 ]
             )
         ) { args, _ in
+            guard args.validEndpoint, args.validUInt16("color_temperature_mireds"),
+                  ["hue", "saturation"].allSatisfy({ args[$0] == nil || args.uint8($0) != nil }) else {
+                return .error("无效的端点或颜色参数")
+            }
             guard let nodeID = args.uint64("node_id") else {
                 return .error("缺少 node_id")
             }
@@ -232,7 +255,7 @@ enum MatterMCPServer {
             }
         }
 
-        await server.addTool(
+        await server.addCheckedTool(
             Tool(
                 name: "read_attribute",
                 description: "读取任意 Matter 属性。cluster_id 和 attribute_id 使用十进制整数。",
@@ -267,10 +290,10 @@ enum MatterMCPServer {
             }
         }
 
-        await server.addTool(
+        await server.addCheckedTool(
             Tool(
                 name: "invoke_command",
-                description: "调用任意 Matter 命令。command_fields 为 JSON 对象，键是字段编号。门锁 cluster 0x0101 需要 confirm=true。",
+                description: "调用任意 Matter 命令。command_fields 为 JSON 对象，键是字段编号。门锁、访问控制、网络配置和管理权限等操作需要 confirm=true。",
                 inputSchema: [
                     "type": "object",
                     "properties": [
@@ -306,7 +329,7 @@ enum MatterMCPServer {
             }
         }
 
-        await server.addTool(
+        await server.addCheckedTool(
             Tool(
                 name: "open_commissioning_window",
                 description: "在已配对设备上打开配对窗口，便于再分享给 Apple Home 或其他 Matter 控制器。",
@@ -314,7 +337,7 @@ enum MatterMCPServer {
                     "type": "object",
                     "properties": [
                         "node_id": ["type": "integer"],
-                        "duration": ["type": "integer", "description": "窗口打开秒数，默认 180"],
+                        "duration": ["type": "integer", "minimum": 180, "maximum": 900, "description": "窗口打开秒数，默认 180"],
                     ],
                     "required": ["node_id"],
                 ]
@@ -329,16 +352,17 @@ enum MatterMCPServer {
             }
         }
 
-        await server.addTool(
+        await server.addCheckedTool(
             Tool(
                 name: "forget_device",
-                description: "让本控制器忘记某个 node。不会自动恢复设备出厂设置。",
+                description: "仅清除本机节点记录，设备仍可能保留控制器名额。需明确确认，先在设备管理平台核对授权。",
                 inputSchema: [
                     "type": "object",
                     "properties": [
                         "node_id": ["type": "integer"],
+                        "confirm": ["type": "boolean", "const": true],
                     ],
-                    "required": ["node_id"],
+                    "required": ["node_id", "confirm"],
                 ],
                 annotations: [.destructive]
             )
@@ -346,6 +370,7 @@ enum MatterMCPServer {
             guard let nodeID = args.uint64("node_id") else {
                 return .error("缺少 node_id")
             }
+            guard args.bool("confirm") == true else { return .error("清除本机记录需要 confirm=true") }
             return try await jsonResult { try await controller.forgetDevice(nodeID: nodeID) }
         }
     }
@@ -357,7 +382,7 @@ enum MatterMCPServer {
         ]
     }
 
-    private static func jsonResult(_ body: () async throws -> String) async throws -> CallTool.Result {
+    static func jsonResult(_ body: () async throws -> String) async throws -> CallTool.Result {
         do {
             return .text(try await body())
         } catch {
@@ -366,7 +391,10 @@ enum MatterMCPServer {
     }
 }
 
-private extension Dictionary where Key == String, Value == MCP.Value {
+extension Dictionary where Key == String, Value == MCP.Value {
+    func validUInt16(_ key: String) -> Bool { self[key] == nil || uint16(key) != nil }
+    var validEndpoint: Bool { validUInt16("endpoint") && uint16("endpoint") != UInt16.max }
+
     func string(_ key: String) -> String? {
         self[key]?.stringValue
     }

@@ -12,19 +12,48 @@ struct CommissionableDeviceInfo: Sendable {
 actor MatterController {
     static let shared = MatterController()
 
-    private let queue = DispatchQueue(label: "dev.swift-mcp-matter.matter")
+    let queue = DispatchQueue(label: "dev.swift-mcp-matter.matter")
     private var store: FabricStore?
+    private var trust: ProductionTrust?
     private var storage: MatterStorage?
     private var keypair: MatterKeypair?
     private var controller: MTRDeviceController?
     private var commissioningWaiter: CommissioningWaiter?
+    private var bridge: LocalBridge?
+    func serveDesktopClients() throws {
+        try startIfNeeded()
+        if bridge == nil { bridge = try LocalBridge() }
+    }
+
     private var started = false
+    private var closing = false
+    var history = VerificationHistory()
+
+    /// A normal quit must not interrupt a light restoration or an in-flight commissioning.
+    func finish() async {
+        closing = true
+        bridge = nil
+        while !writes.isEmpty || commissioningWaiter != nil {
+            await Task.detached { try? await Task.sleep(for: .milliseconds(100)) }.value
+        }
+        for watch in watches.values { watch.stop() }
+        watches.removeAll()
+        listeners.removeAll()
+        controller?.shutdown()
+        if started { MTRDeviceControllerFactory.sharedInstance().stop() }
+        started = false
+    }
+
+    var writes: Set<UInt64> = []
+    var watches: [UInt64: DeviceWatch] = [:]
+    var listeners: [UInt64: Set<UUID>] = [:]
 
     func startIfNeeded() throws {
         if started, controller?.isRunning == true {
             return
         }
 
+        guard !closing else { throw MatterError.notStarted }
         let store = try FabricStore()
         let storage = MatterStorage(directory: try store.storageDirectory())
         let keypair: MatterKeypair
@@ -37,6 +66,9 @@ actor MatterController {
 
         let factory = MTRDeviceControllerFactory.sharedInstance()
         let factoryParams = MTRDeviceControllerFactoryParams(storage: storage)
+        let trust = try ProductionTrust.load(in: store.rootURL)
+        factoryParams.productAttestationAuthorityCertificates = trust?.paa
+        factoryParams.certificationDeclarationCertificates = trust?.cd
         factoryParams.shouldStartServer = true
         try factory.start(factoryParams)
 
@@ -52,17 +84,29 @@ actor MatterController {
         let controller: MTRDeviceController
         do {
             controller = try factory.createController(onNewFabric: params)
-            Log.info("已创建新的 Matter fabric \(record.fabricID)")
+            Log.info("已创建新的 Matter fabric")
         } catch {
             controller = try factory.createController(onExistingFabric: params)
-            Log.info("已加载现有 Matter fabric \(record.fabricID)")
+            Log.info("已加载现有 Matter fabric")
         }
 
         self.store = store
+        self.trust = trust
         self.storage = storage
         self.keypair = keypair
         self.controller = controller
         self.started = true
+    }
+
+    func customize(_ id: UInt64, name: String, room: String, readOnly: Bool) throws {
+        try startIfNeeded()
+        guard !writes.contains(id) else { throw MatterError.underlying("设备正在执行操作，请稍后修改") }
+        try requireStore().updateDevice(nodeID: id, name: name, room: room, readOnly: readOnly)
+    }
+
+    func records() throws -> [DeviceRecord] {
+        try startIfNeeded()
+        return try requireStore().snapshot.devices
     }
 
     func status() throws -> String {
@@ -72,6 +116,10 @@ actor MatterController {
         let record = store.snapshot
         return try MatterJSON.stringify([
             "running": controller.isRunning,
+            "desktop": bridge != nil,
+            "production_roots": trust?.paa.count ?? 0,
+            "cd_signers": trust?.cd.count ?? 0,
+            "trust_updated": trust?.updated as Any,
             "fabric_id": record.fabricID,
             "vendor_id": record.vendorID,
             "controller_node_id": controller.controllerNodeID ?? record.controllerNodeID,
@@ -95,9 +143,9 @@ actor MatterController {
         guard started else {
             throw MatterError.underlying("无法开始扫描可配对 Matter 设备")
         }
+        defer { _ = controller.stopBrowseForCommissionables() }
         let duration = max(1.0, min(seconds, 20.0))
         try await Task.sleep(for: .seconds(duration))
-        _ = controller.stopBrowseForCommissionables()
         let devices = browser.snapshot().map { device in
             [
                 "instance_name": device.instanceName,
@@ -115,25 +163,39 @@ actor MatterController {
         name: String?,
         wifiSSID: String?,
         wifiPassword: String?,
-        threadDatasetHex: String?
+        threadDatasetHex: String?,
+        allowTestDevice: Bool = false,
+        readOnly: Bool = true
     ) async throws -> String {
         try startIfNeeded()
         let store = try requireStore()
         let controller = try requireController()
 
-        let payloadText = rawPayload.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !closing else { throw MatterError.notStarted }
+        guard commissioningWaiter == nil else { throw MatterError.commissioningFailed("请等待当前配对完成") }
+        let displayName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (displayName?.count ?? 0) <= 80 else { throw MatterError.invalidArgument("设备名称不能超过 80 字") }
+        let name = displayName?.isEmpty == true ? nil : displayName
+        let wifi = wifiSSID?.isEmpty == false
+        let thread = threadDatasetHex?.isEmpty == false
+        guard !(wifi && thread), wifi || wifiPassword == nil else {
+            throw MatterError.invalidArgument("请检查网络参数，Wi-Fi 和 Thread 首次配网信息不能同时提供")
+        }
+        let dataset = thread ? try Data(hexString: threadDatasetHex ?? "") : nil
+        let trimmed = rawPayload.trimmingCharacters(in: .whitespacesAndNewlines)
+        let payloadText = trimmed.hasPrefix("MT:") ? trimmed : trimmed.filter { !$0.isWhitespace && $0 != "-" }
         guard let payload = MTRSetupPayload(payload: payloadText) else {
-            throw MatterError.invalidPayload(payloadText)
+            throw MatterError.invalidPayload
         }
 
         let nodeID = try store.allocateNodeID()
-        let waiter = CommissioningWaiter(controller: controller)
+        let waiter = CommissioningWaiter(allowTestDevice: allowTestDevice)
         commissioningWaiter = waiter
         controller.setDeviceControllerDelegate(waiter, queue: queue)
 
         do {
             try controller.setupCommissioningSession(with: payload, newNodeID: NSNumber(value: nodeID))
-            try await waiter.waitForSession(timeout: 45)
+            try await waiter.session.wait(seconds: 45, operation: "等待配对会话建立")
 
             let params = MTRCommissioningParameters()
             params.deviceAttestationDelegate = waiter
@@ -143,19 +205,25 @@ actor MatterController {
                 params.wifiSSID = Data(wifiSSID.utf8)
                 params.wifiCredentials = Data((wifiPassword ?? "").utf8)
             }
-            if let threadDatasetHex, !threadDatasetHex.isEmpty {
-                params.threadOperationalDataset = try Data(hexString: threadDatasetHex)
-            }
+            if let dataset { params.threadOperationalDataset = dataset }
 
             try controller.commissionNode(withID: NSNumber(value: nodeID), commissioningParams: params)
-            let commissionedID = try await waiter.waitForCompletion(timeout: 90)
-            try store.rememberDevice(nodeID: commissionedID, name: name)
-            commissioningWaiter = nil
+            let commissionedID = try await waiter.completion.wait(seconds: 90, operation: "等待配对完成")
+            guard commissionedID == nodeID else {
+                throw MatterError.commissioningFailed("配对回调的节点与请求不一致，请检查原平台的已连接结构。")
+            }
+            try store.rememberDevice(nodeID: commissionedID, name: name, attestation: waiter.attestation, readOnly: readOnly)
+            defer { commissioningWaiter = nil }
 
             var result: [String: Any] = [
                 "node_id": commissionedID,
+                "attestation": waiter.attestation,
+                "read_only": readOnly,
                 "name": name as Any,
             ]
+            if !readOnly {
+                result["fabric_label_set"] = await labelNewFabric(commissionedID)
+            }
             if let summary = try? await inspectDeviceObject(nodeID: commissionedID) {
                 result["device"] = summary
             }
@@ -167,129 +235,118 @@ actor MatterController {
         }
     }
 
+    // Label only our newly added fabric so a future Multi-Admin user can identify it.
+    private func labelNewFabric(_ id: UInt64) async -> Bool {
+        guard let device = try? baseDevice(nodeID: id),
+              let cluster = MTRBaseClusterOperationalCredentials(device: device, endpointID: 0, queue: queue) else { return false }
+        let params = MTROperationalCredentialsClusterUpdateFabricLabelParams()
+        params.label = "Matter Desk"
+        let pending = PendingResult<Bool>()
+        cluster.updateFabricLabel(with: params) { data, error in
+            pending.finish(.success(error == nil && data?.statusCode.intValue == 0))
+        }
+        return (try? await pending.wait(seconds: 6, operation: "标记本机 Fabric")) ?? false
+    }
+
     func listDevices() async throws -> String {
         try startIfNeeded()
-        let store = try requireStore()
-        var devices: [[String: Any]] = []
-        for nodeID in store.knownNodeIDs() {
-            do {
-                devices.append(try await inspectDeviceObject(nodeID: nodeID))
-            } catch {
-                devices.append([
-                    "node_id": nodeID,
-                    "name": store.deviceName(nodeID: nodeID) as Any,
-                    "reachable": false,
-                    "error": error.localizedDescription,
-                ])
+        let devices = try records()
+        var results: [[String: Any]] = []
+        for start in stride(from: 0, to: devices.count, by: 3) {
+            try Task.checkCancellation()
+            await withTaskGroup(of: (UInt64, [String: Any]).self) { group in
+                for record in devices[start..<min(start + 3, devices.count)] {
+                    group.addTask { (record.nodeID, await self.deviceResult(record)) }
+                }
+                var batch: [(UInt64, [String: Any])] = []
+                for await entry in group { batch.append(entry) }
+                results += batch.sorted { $0.0 < $1.0 }.map { $0.1 }
             }
         }
-        return try MatterJSON.stringify(devices)
+        return try MatterJSON.stringify(results)
+    }
+
+    private func deviceResult(_ record: DeviceRecord) async -> [String: Any] {
+        do { return try await inspectDeviceObject(nodeID: record.nodeID) }
+        catch {
+            return ["node_id": record.nodeID, "name": record.name as Any, "read_only": record.readOnly ?? false,
+                    "reachable": false, "endpoints": [], "error": error.localizedDescription]
+        }
     }
 
     func inspectDevice(nodeID: UInt64) async throws -> String {
-        try MatterJSON.stringify(try await inspectDeviceObject(nodeID: nodeID))
-    }
-
-    private func inspectDeviceObject(nodeID: UInt64) async throws -> [String: Any] {
-        try startIfNeeded()
-        let store = try requireStore()
-        guard store.knownNodeIDs().contains(nodeID) else {
+        guard let record = try records().first(where: { $0.nodeID == nodeID }) else {
             throw MatterError.deviceNotFound(nodeID)
         }
-        let device = try baseDevice(nodeID: nodeID)
-        let basic = MTRBaseClusterBasicInformation(device: device, endpointID: 0, queue: queue)
-        let descriptor = MTRBaseClusterDescriptor(device: device, endpointID: 0, queue: queue)
-
-        async let vendorName = optional { try await readString { basic?.readAttributeVendorName(completion: $0) } }
-        async let productName = optional { try await readString { basic?.readAttributeProductName(completion: $0) } }
-        async let nodeLabel = optional { try await readString { basic?.readAttributeNodeLabel(completion: $0) } }
-        async let parts = optional { try await readArray { descriptor?.readAttributePartsList(completion: $0) } }
-
-        let resolvedVendorName = try await vendorName
-        let resolvedProductName = try await productName
-        let resolvedNodeLabel = try await nodeLabel
-        let partIDs = ((try await parts) ?? []).compactMap { ($0 as? NSNumber)?.uint16Value }
-        var endpoints: [[String: Any]] = []
-        for endpoint in ([0] + partIDs).uniqued() {
-            endpoints.append(try await inspectEndpoint(device: device, endpoint: endpoint))
-        }
-
-        return [
-            "node_id": nodeID,
-            "name": store.deviceName(nodeID: nodeID) ?? resolvedNodeLabel ?? resolvedProductName as Any,
-            "vendor_name": resolvedVendorName as Any,
-            "product_name": resolvedProductName as Any,
-            "node_label": resolvedNodeLabel as Any,
-            "reachable": true,
-            "endpoints": endpoints,
-        ]
+        return try MatterJSON.stringify(await deviceResult(record))
     }
 
     func setOnOff(nodeID: UInt64, endpoint: UInt16?, action: String) async throws -> String {
-        let endpointID = try await resolveEndpoint(nodeID: nodeID, preferred: endpoint, clusterID: MTRClusterIDType.onOffID.rawValue)
-        let device = try baseDevice(nodeID: nodeID)
-        guard let cluster = MTRBaseClusterOnOff(device: device, endpointID: NSNumber(value: endpointID), queue: queue) else {
-            throw MatterError.clusterUnavailable("endpoint \(endpointID) 不支持 On/Off")
-        }
+        try beginWrite(nodeID)
+        defer { writes.remove(nodeID) }
+        let target: Bool?
         switch action.lowercased() {
-        case "on", "true", "1":
-            try await invoke { cluster.on(completion: $0) }
-        case "off", "false", "0":
-            try await invoke { cluster.off(completion: $0) }
-        case "toggle":
-            try await invoke { cluster.toggle(completion: $0) }
-        default:
-            throw MatterError.invalidArgument("action 必须是 on、off 或 toggle")
+        case "on", "true", "1": target = true
+        case "off", "false", "0": target = false
+        case "toggle": target = nil
+        default: throw MatterError.invalidArgument("action 必须是 on、off 或 toggle")
         }
-        let state = try await readNumber { cluster.readAttributeOnOff(completion: $0) }
-        return try MatterJSON.stringify([
-            "node_id": nodeID,
-            "endpoint": endpointID,
-            "on": state.boolValue,
-        ] as [String: Any])
+        let before = try await snapshot(nodeID)
+        let ep = try before.resolve(6, preferred: endpoint)
+        let expected: Bool
+        if let target { expected = target }
+        else if let current = before.endpoints.first(where: { $0.id == ep })?.readings["on"]?.flag {
+            expected = !current
+        } else { throw MatterError.underlying("无法确认切换前状态，未发送命令") }
+        let device = try baseDevice(nodeID: nodeID)
+        try await sendPower(target, device: device, endpoint: ep)
+        return try await confirmControl(nodeID, endpoint: ep, device: device, expected: ["on": .flag(expected)])
     }
 
     func setLevel(nodeID: UInt64, endpoint: UInt16?, level: UInt8, transitionTime: UInt16?) async throws -> String {
-        let endpointID = try await resolveEndpoint(nodeID: nodeID, preferred: endpoint, clusterID: MTRClusterIDType.levelControlID.rawValue)
-        let device = try baseDevice(nodeID: nodeID)
-        guard let cluster = MTRBaseClusterLevelControl(device: device, endpointID: NSNumber(value: endpointID), queue: queue) else {
-            throw MatterError.clusterUnavailable("endpoint \(endpointID) 不支持亮度控制")
+        guard level <= 254, transitionTime != UInt16.max else {
+            throw MatterError.invalidArgument("亮度应为 0–254，过渡时间应为 0–65534")
         }
-        let params = MTRLevelControlClusterMoveToLevelParams()
-        params.level = NSNumber(value: level)
-        params.transitionTime = NSNumber(value: transitionTime ?? 0)
-        params.optionsMask = 0
-        params.optionsOverride = 0
-        try await invoke { cluster.moveToLevel(with: params, completion: $0) }
-        let current = try await readNumber { cluster.readAttributeCurrentLevel(completion: $0) }
-        return try MatterJSON.stringify([
-            "node_id": nodeID,
-            "endpoint": endpointID,
-            "level": current,
-        ] as [String: Any])
+        try beginWrite(nodeID)
+        defer { writes.remove(nodeID) }
+        let ep = try await resolveEndpoint(nodeID: nodeID, preferred: endpoint, clusterID: 8)
+        let device = try baseDevice(nodeID: nodeID)
+        let transition = transitionTime ?? 0
+        try await sendLevel(level, transition: transition, device: device, endpoint: ep)
+        return try await confirmControl(nodeID, endpoint: ep, device: device,
+                                        expected: ["level": .number(Double(level))], transition: transition)
     }
 
-    func setColor(
-        nodeID: UInt64,
-        endpoint: UInt16?,
-        hue: UInt8?,
-        saturation: UInt8?,
-        colorTemperatureMireds: UInt16?
-    ) async throws -> String {
-        let endpointID = try await resolveEndpoint(nodeID: nodeID, preferred: endpoint, clusterID: MTRClusterIDType.colorControlID.rawValue)
-        let device = try baseDevice(nodeID: nodeID)
-        guard let cluster = MTRBaseClusterColorControl(device: device, endpointID: NSNumber(value: endpointID), queue: queue) else {
-            throw MatterError.clusterUnavailable("endpoint \(endpointID) 不支持颜色控制")
+    func setColor(nodeID: UInt64, endpoint: UInt16?, hue: UInt8?, saturation: UInt8?,
+                  colorTemperatureMireds: UInt16?) async throws -> String {
+        if let temperature = colorTemperatureMireds {
+            guard temperature > 0, temperature < 65535, hue == nil, saturation == nil else {
+                throw MatterError.invalidArgument("色温应为 1–65534，不能同时指定色相或饱和度")
+            }
+        } else if (hue ?? 255) > 254 || (saturation ?? 255) > 254 {
+            throw MatterError.invalidArgument("色相和饱和度需同时提供，范围为 0–254")
         }
-
-        if let colorTemperatureMireds {
-            let params = MTRColorControlClusterMoveToColorTemperatureParams()
-            params.colorTemperatureMireds = NSNumber(value: colorTemperatureMireds)
-            params.transitionTime = 0
-            params.optionsMask = 0
-            params.optionsOverride = 0
-            try await invoke { cluster.moveToColorTemperature(with: params, completion: $0) }
+        try beginWrite(nodeID)
+        defer { writes.remove(nodeID) }
+        let before = try await snapshot(nodeID)
+        let ep = try before.resolve(0x300, preferred: endpoint)
+        let readings = before.endpoints.first { $0.id == ep }?.readings ?? [:]
+        let capabilities = readings["color_capabilities"]?.number.map(Int.init)
+        let device = try baseDevice(nodeID: nodeID)
+        let expected: [String: Reading]
+        if let temperature = colorTemperatureMireds {
+            guard (capabilities ?? 16) & 16 != 0,
+                  Double(temperature) >= (readings["min_mireds"]?.number ?? 1),
+                  Double(temperature) <= (readings["max_mireds"]?.number ?? 65534) else {
+                throw MatterError.invalidArgument("该端点不支持指定色温，未发送命令")
+            }
+            try await sendTemperature(temperature, device: device, endpoint: ep)
+            expected = ["color_temperature_mireds": .number(Double(temperature))]
         } else if let hue, let saturation {
+            guard (capabilities ?? 1) & 1 != 0,
+                  let cluster = MTRBaseClusterColorControl(device: device, endpointID: NSNumber(value: ep), queue: queue) else {
+                throw MatterError.clusterUnavailable("该端点不支持色相和饱和度，未发送命令")
+            }
             let params = MTRColorControlClusterMoveToHueAndSaturationParams()
             params.hue = NSNumber(value: hue)
             params.saturation = NSNumber(value: saturation)
@@ -297,55 +354,20 @@ actor MatterController {
             params.optionsMask = 0
             params.optionsOverride = 0
             try await invoke { cluster.moveToHueAndSaturation(with: params, completion: $0) }
-        } else {
-            throw MatterError.invalidArgument("请提供 hue+saturation，或 color_temperature_mireds")
-        }
-
-        var result: [String: Any] = [
-            "node_id": nodeID,
-            "endpoint": endpointID,
-        ]
-        if let hue = try? await readNumber({ cluster.readAttributeCurrentHue(completion: $0) }) {
-            result["hue"] = hue
-        }
-        if let saturation = try? await readNumber({ cluster.readAttributeCurrentSaturation(completion: $0) }) {
-            result["saturation"] = saturation
-        }
-        if let mireds = try? await readNumber({ cluster.readAttributeColorTemperatureMireds(completion: $0) }) {
-            result["color_temperature_mireds"] = mireds
-        }
-        return try MatterJSON.stringify(result)
+            expected = ["hue": .number(Double(hue)), "saturation": .number(Double(saturation))]
+        } else { throw MatterError.invalidArgument("请提供有效的颜色参数") }
+        return try await confirmControl(nodeID, endpoint: ep, device: device, expected: expected)
     }
 
     func readAttribute(nodeID: UInt64, endpoint: UInt16, clusterID: UInt32, attributeID: UInt32) async throws -> String {
         try startIfNeeded()
         let device = try baseDevice(nodeID: nodeID)
-        let values: [[String: Any]] = try await withCheckedThrowingContinuation { continuation in
-            device.readAttributes(
-                withEndpointID: NSNumber(value: endpoint),
-                clusterID: NSNumber(value: clusterID),
-                attributeID: NSNumber(value: attributeID),
-                params: nil,
-                queue: queue
-            ) { values, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: values ?? [])
-                }
-            }
+        let key = AttributeKey(endpoint, clusterID, attributeID)
+        let result = try await attributes(device, [key.request])
+        guard let value = result.data[key] else {
+            throw MatterError.underlying(result.failures[key] ?? "未返回属性值")
         }
-
-        let decoded: [Any] = values.map { item in
-            if let error = item[MTRErrorKey] as? NSError {
-                return ["error": error.localizedDescription]
-            }
-            if let data = item[MTRDataKey] as? [String: Any] {
-                return MatterJSON.decodeAttributeValue(data)
-            }
-            return item
-        }
-
+        let decoded = [value]
         return try MatterJSON.stringify([
             "node_id": nodeID,
             "endpoint": endpoint,
@@ -363,29 +385,26 @@ actor MatterController {
         commandFieldsJSON: String?,
         confirm: Bool
     ) async throws -> String {
-        if clusterID == MTRClusterIDType.doorLockID.rawValue && !confirm {
-            throw MatterError.doorLockRequiresConfirm
-        }
-        try startIfNeeded()
+        try beginWrite(nodeID)
+        defer { writes.remove(nodeID) }
+        try CommandPolicy.validate(cluster: clusterID, command: commandID, confirmed: confirm)
         let device = try baseDevice(nodeID: nodeID)
         let rawFields = try MatterJSON.parseJSONObject(commandFieldsJSON)
         let commandFields = try MatterJSON.encodeCommandFields(rawFields)
-        let values: [[String: Any]] = try await withCheckedThrowingContinuation { continuation in
-            device.invokeCommand(
+        let pending = PendingResult<[[String: Any]]>()
+        try Task.checkCancellation()
+        device.invokeCommand(
                 withEndpointID: NSNumber(value: endpoint),
                 clusterID: NSNumber(value: clusterID),
                 commandID: NSNumber(value: commandID),
                 commandFields: commandFields,
                 timedInvokeTimeout: nil,
                 queue: queue
-            ) { values, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: values ?? [])
-                }
-            }
+        ) { values, error in
+            if let error { pending.finish(.failure(error)) }
+            else { pending.finish(.success(values ?? [])) }
         }
+        let values = try await pending.wait(seconds: 18, operation: "等待命令结果，设备可能已执行")
         return try MatterJSON.stringify([
             "node_id": nodeID,
             "endpoint": endpoint,
@@ -396,24 +415,22 @@ actor MatterController {
     }
 
     func openCommissioningWindow(nodeID: UInt64, duration: UInt16) async throws -> String {
-        try startIfNeeded()
+        try beginWrite(nodeID)
+        defer { writes.remove(nodeID) }
+        guard (180...900).contains(duration) else { throw MatterError.invalidArgument("配对窗口应为 180–900 秒") }
         let device = try baseDevice(nodeID: nodeID)
         let discriminator = NSNumber(value: UInt16.random(in: 0...4095))
-        let payload: MTRSetupPayload = try await withCheckedThrowingContinuation { continuation in
-            device.openCommissioningWindow(
+        let pending = PendingResult<MTRSetupPayload>()
+        device.openCommissioningWindow(
                 withDiscriminator: discriminator,
                 duration: NSNumber(value: duration),
                 queue: queue
-            ) { payload, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if let payload {
-                    continuation.resume(returning: payload)
-                } else {
-                    continuation.resume(throwing: MatterError.underlying("打开配对窗口失败"))
-                }
-            }
+        ) { payload, error in
+            if let error { pending.finish(.failure(error)) }
+            else if let payload { pending.finish(.success(payload)) }
+            else { pending.finish(.failure(MatterError.underlying("打开配对窗口失败"))) }
         }
+        let payload = try await pending.wait(seconds: 30, operation: "等待打开配对窗口")
         return try MatterJSON.stringify([
             "node_id": nodeID,
             "duration": duration,
@@ -425,84 +442,46 @@ actor MatterController {
     }
 
     func forgetDevice(nodeID: UInt64) throws -> String {
-        try startIfNeeded()
+        try beginWrite(nodeID)
+        defer { writes.remove(nodeID) }
         let store = try requireStore()
         let controller = try requireController()
-        controller.forgetDevice(withNodeID: NSNumber(value: nodeID))
         try store.forgetDevice(nodeID: nodeID)
+        history.remove(nodeID)
+        watches.removeValue(forKey: nodeID)?.stop()
+        listeners[nodeID] = nil
+        controller.forgetDevice(withNodeID: NSNumber(value: nodeID))
         return try MatterJSON.stringify([
             "forgotten": true,
             "node_id": nodeID,
-            "note": "控制器已忘记该节点。设备本身仍可能保留此 fabric，必要时请恢复出厂设置。",
+            "note": "控制器已忘记该节点。设备仍可能保留此控制器名额。请在其他平台核对，避免误删使用中的授权。",
         ] as [String: Any])
     }
 
-    private func inspectEndpoint(device: MTRBaseDevice, endpoint: UInt16) async throws -> [String: Any] {
-        let descriptor = MTRBaseClusterDescriptor(device: device, endpointID: NSNumber(value: endpoint), queue: queue)
-        let deviceTypes = ((try? await readArray { descriptor?.readAttributeDeviceTypeList(completion: $0) }) ?? [])
-            .compactMap { item -> UInt32? in
-                if let structValue = item as? MTRDescriptorClusterDeviceTypeStruct {
-                    return structValue.deviceType.uint32Value
-                }
-                return (item as? NSNumber)?.uint32Value
-            }
-        let clusters = ((try? await readArray { descriptor?.readAttributeServerList(completion: $0) }) ?? [])
-            .compactMap { ($0 as? NSNumber)?.uint32Value }
-
-        var info: [String: Any] = [
-            "endpoint": endpoint,
-            "device_types": deviceTypes,
-            "clusters": clusters,
-        ]
-
-        if clusters.contains(MTRClusterIDType.onOffID.rawValue),
-           let cluster = MTRBaseClusterOnOff(device: device, endpointID: NSNumber(value: endpoint), queue: queue),
-           let onOff = try? await readNumber({ cluster.readAttributeOnOff(completion: $0) }) {
-            info["on"] = onOff.boolValue
-        }
-        if clusters.contains(MTRClusterIDType.levelControlID.rawValue),
-           let cluster = MTRBaseClusterLevelControl(device: device, endpointID: NSNumber(value: endpoint), queue: queue),
-           let level = try? await readNumber({ cluster.readAttributeCurrentLevel(completion: $0) }) {
-            info["level"] = level
-        }
-        if clusters.contains(MTRClusterIDType.colorControlID.rawValue),
-           let cluster = MTRBaseClusterColorControl(device: device, endpointID: NSNumber(value: endpoint), queue: queue) {
-            if let hue = try? await readNumber({ cluster.readAttributeCurrentHue(completion: $0) }) {
-                info["hue"] = hue
-            }
-            if let saturation = try? await readNumber({ cluster.readAttributeCurrentSaturation(completion: $0) }) {
-                info["saturation"] = saturation
-            }
-            if let mireds = try? await readNumber({ cluster.readAttributeColorTemperatureMireds(completion: $0) }) {
-                info["color_temperature_mireds"] = mireds
-            }
-        }
-        return info
+    func beginWrite(_ nodeID: UInt64) throws {
+        guard !closing else { throw MatterError.notStarted }
+        try Task.checkCancellation()
+        try authorizeWrite(nodeID)
+        guard writes.insert(nodeID).inserted else { throw MatterError.underlying("此设备正在执行其他操作，请稍后再试") }
     }
 
-    private func resolveEndpoint(nodeID: UInt64, preferred: UInt16?, clusterID: UInt32) async throws -> UInt16 {
-        if let preferred {
-            return preferred
+    func authorizeWrite(_ nodeID: UInt64) throws {
+        try startIfNeeded()
+        guard let record = try requireStore().snapshot.devices.first(where: { $0.nodeID == nodeID }) else {
+            throw MatterError.deviceNotFound(nodeID)
         }
-        let summary = try await inspectDeviceObject(nodeID: nodeID)
-        let endpoints = summary["endpoints"] as? [[String: Any]] ?? []
-        for endpoint in endpoints {
-            let clusters = endpoint["clusters"] as? [UInt32] ?? []
-            if clusters.contains(clusterID), let id = endpoint["endpoint"] as? UInt16 {
-                return id
-            }
-            if clusters.contains(clusterID), let id = endpoint["endpoint"] as? Int {
-                return UInt16(id)
-            }
+        if record.readOnly == true {
+            throw MatterError.underlying("设备处于只读模式，未发送命令。请在 Matter Desk 里修改权限。")
         }
-        throw MatterError.clusterUnavailable("设备 \(nodeID) 上没有 cluster 0x\(String(clusterID, radix: 16))")
     }
 
-    private func baseDevice(nodeID: UInt64) throws -> MTRBaseDevice {
-        MTRBaseDevice(nodeID: NSNumber(value: nodeID), controller: try requireController())
+    func baseDevice(nodeID: UInt64) throws -> MTRBaseDevice {
+        try startIfNeeded()
+        guard try requireStore().knownNodeIDs().contains(nodeID) else { throw MatterError.deviceNotFound(nodeID) }
+        return MTRBaseDevice(nodeID: NSNumber(value: nodeID), controller: try requireController())
     }
 
-    private func requireController() throws -> MTRDeviceController {
+    func requireController() throws -> MTRDeviceController {
         guard let controller, controller.isRunning else { throw MatterError.notStarted }
         return controller
     }
@@ -543,66 +522,36 @@ private final class CommissionableBrowser: NSObject, MTRCommissionableBrowserDel
 }
 
 private final class CommissioningWaiter: NSObject, MTRDeviceControllerDelegate, MTRDeviceAttestationDelegate, @unchecked Sendable {
-    private let controller: MTRDeviceController
+    let session = PendingResult<Void>()
+    let completion = PendingResult<UInt64>()
+    private let allowTestDevice: Bool
     private let lock = NSLock()
-    private var sessionContinuation: CheckedContinuation<Void, Error>?
-    private var completionContinuation: CheckedContinuation<UInt64, Error>?
-    private var sessionResult: Result<Void, Error>?
-    private var completionResult: Result<UInt64, Error>?
+    private var verification = "unknown"
+    var attestation: String { lock.withLock { verification } }
 
-    init(controller: MTRDeviceController) {
-        self.controller = controller
-    }
-
-    func waitForSession(timeout: TimeInterval) async throws {
-        try await withTimeout(timeout, message: "等待配对会话建立") {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                self.lock.lock()
-                if let sessionResult = self.sessionResult {
-                    self.lock.unlock()
-                    continuation.resume(with: sessionResult)
-                    return
-                }
-                self.sessionContinuation = continuation
-                self.lock.unlock()
-            }
-        }
-    }
-
-    func waitForCompletion(timeout: TimeInterval) async throws -> UInt64 {
-        try await withTimeout(timeout, message: "等待配对完成") {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UInt64, Error>) in
-                self.lock.lock()
-                if let completionResult = self.completionResult {
-                    self.lock.unlock()
-                    continuation.resume(with: completionResult)
-                    return
-                }
-                self.completionContinuation = continuation
-                self.lock.unlock()
-            }
-        }
+    init(allowTestDevice: Bool) {
+        self.allowTestDevice = allowTestDevice
     }
 
     func controller(_ controller: MTRDeviceController, commissioningSessionEstablishmentDone error: Error?) {
-        finishSession(error.map { .failure($0) } ?? .success(()))
+        session.finish(error.map { .failure($0) } ?? .success(()))
     }
 
     func controller(_ controller: MTRDeviceController, commissioningComplete error: Error?, nodeID: NSNumber?) {
         if let error {
-            finishCompletion(.failure(error))
+            completion.finish(.failure(error))
         } else if let nodeID {
-            finishCompletion(.success(nodeID.uint64Value))
+            completion.finish(.success(nodeID.uint64Value))
         } else {
-            finishCompletion(.failure(MatterError.commissioningFailed("未返回 node ID")))
+            completion.finish(.failure(MatterError.commissioningFailed("未返回 node ID")))
         }
     }
 
     func controller(_ controller: MTRDeviceController, statusUpdate status: MTRCommissioningStatus) {
         if status == .failed {
             let error = MatterError.commissioningFailed("控制器报告配对失败")
-            finishSession(.failure(error))
-            finishCompletion(.failure(error))
+            session.finish(.failure(error))
+            completion.finish(.failure(error))
         }
     }
 
@@ -612,119 +561,33 @@ private final class CommissioningWaiter: NSObject, MTRDeviceControllerDelegate, 
         attestationDeviceInfo: MTRDeviceAttestationDeviceInfo,
         error: Error?
     ) {
-        if let error {
-            Log.info("设备认证未通过，本地控制器将继续配对：\(error.localizedDescription)")
+        if error != nil && !allowTestDevice {
+            completion.finish(.failure(MatterError.commissioningFailed("设备认证未通过，已停止配对。请确认已同步 CSA 生产证书。仅可信的实验设备可在桌面端单次允许。")))
+            return
         }
+        lock.withLock { verification = error == nil ? "verified" : "unverified_test_device" }
         do {
-            try controller.continueCommissioningDevice(opaqueDeviceHandle, ignoreAttestationFailure: true)
+            try controller.continueCommissioningDevice(opaqueDeviceHandle, ignoreAttestationFailure: error != nil && allowTestDevice)
         } catch {
-            finishCompletion(.failure(error))
-        }
-    }
-
-    private func finishSession(_ result: Result<Void, Error>) {
-        lock.lock()
-        sessionResult = result
-        let continuation = sessionContinuation
-        sessionContinuation = nil
-        lock.unlock()
-        continuation?.resume(with: result)
-    }
-
-    private func finishCompletion(_ result: Result<UInt64, Error>) {
-        lock.lock()
-        completionResult = result
-        let continuation = completionContinuation
-        completionContinuation = nil
-        lock.unlock()
-        continuation?.resume(with: result)
-    }
-}
-
-private func withTimeout<T: Sendable>(
-    _ timeout: TimeInterval,
-    message: String,
-    operation: @escaping @Sendable () async throws -> T
-) async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { group in
-        group.addTask { try await operation() }
-        group.addTask {
-            try await Task.sleep(for: .seconds(timeout))
-            throw MatterError.timeout(message)
-        }
-        let result = try await group.next()!
-        group.cancelAll()
-        return result
-    }
-}
-
-private func invoke(_ body: (@escaping @Sendable (Error?) -> Void) -> Void) async throws {
-    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-        body { error in
-            if let error {
-                continuation.resume(throwing: error)
-            } else {
-                continuation.resume()
-            }
+            completion.finish(.failure(error))
         }
     }
 }
 
-private func readNumber(_ body: (@escaping @Sendable (NSNumber?, Error?) -> Void) -> Void) async throws -> NSNumber {
-    try await withCheckedThrowingContinuation { continuation in
-        body { value, error in
-            if let error {
-                continuation.resume(throwing: error)
-            } else if let value {
-                continuation.resume(returning: value)
-            } else {
-                continuation.resume(throwing: MatterError.underlying("属性值为空"))
-            }
-        }
+func invoke(_ body: (@escaping @Sendable (Error?) -> Void) -> Void) async throws {
+    try Task.checkCancellation()
+    let pending = PendingResult<Void>()
+    body { error in
+        if let error { pending.finish(.failure(error)) }
+        else { pending.finish(.success(())) }
     }
-}
-
-private func readString(_ body: (@escaping @Sendable (String?, Error?) -> Void) -> Void) async throws -> String {
-    try await withCheckedThrowingContinuation { continuation in
-        body { value, error in
-            if let error {
-                continuation.resume(throwing: error)
-            } else if let value {
-                continuation.resume(returning: value)
-            } else {
-                continuation.resume(throwing: MatterError.underlying("属性值为空"))
-            }
-        }
-    }
-}
-
-private func readArray(_ body: (@escaping @Sendable ([Any]?, Error?) -> Void) -> Void) async throws -> [Any] {
-    try await withCheckedThrowingContinuation { continuation in
-        body { value, error in
-            if let error {
-                continuation.resume(throwing: error)
-            } else {
-                continuation.resume(returning: value ?? [])
-            }
-        }
-    }
-}
-
-private func optional<T>(_ body: () async throws -> T) async throws -> T? {
-    try? await body()
-}
-
-private extension Array where Element: Hashable {
-    func uniqued() -> [Element] {
-        var seen = Set<Element>()
-        return filter { seen.insert($0).inserted }
-    }
+    try await pending.wait(seconds: 18, operation: "等待控制回执，设备可能已执行")
 }
 
 private extension Data {
     init(hexString: String) throws {
         let cleaned = hexString.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: ":", with: "")
-        guard cleaned.count.isMultiple(of: 2) else {
+        guard !cleaned.isEmpty, cleaned.count.isMultiple(of: 2) else {
             throw MatterError.invalidArgument("thread_dataset_hex 必须是偶数长度的十六进制字符串")
         }
         var data = Data()

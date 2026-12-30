@@ -6,10 +6,10 @@
 	<string>dev.swift-mcp-matter</string>
 	<key>CFBundleName</key>
 	<string>swift-mcp-matter</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.5.0</string>
 	<key>CFBundleVersion</key>
-	<string>0.1.0</string>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>swift-mcp-matter 需要访问局域网，以便发现和控制 Matter 设备。</string>
+	<string>0.5.0</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>swift-mcp-matter 需要蓝牙，以便配对尚未入网的 Matter 设备。</string>
 	<key>NSBonjourServices</key>
@@ -18,5 +18,7 @@
 		<string>_matterc._udp</string>
 		<string>_matterd._udp</string>
 	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>swift-mcp-matter 需要访问局域网，以便发现和控制 Matter 设备。</string>
 </dict>
 </plist>

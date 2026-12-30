@@ -6,3 +6,6 @@ xcuserdata/
 .DS_Store
 *.swp
 .env
+
+dist/
+__pycache__/

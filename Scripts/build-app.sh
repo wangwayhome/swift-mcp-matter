@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+config="${1:-release}"
+case "$config" in debug|release) ;; *) echo "Usage: $0 [debug|release]" >&2; exit 2 ;; esac
+swift build -c "$config" --disable-automatic-resolution
+binary="$(swift build -c "$config" --show-bin-path)/swift-mcp-matter"
+app=".build/$config/Matter Desk.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp Sources/swift-mcp-matter/Info.plist "$app/Contents/Info.plist"
+plutil -replace CFBundleName -string 'Matter Desk' "$app/Contents/Info.plist"
+plutil -replace CFBundleIdentifier -string 'dev.swift-mcp-matter.desktop' "$app/Contents/Info.plist"
+plutil -replace CFBundleExecutable -string 'MatterDesk' "$app/Contents/Info.plist"
+plutil -replace CFBundlePackageType -string APPL "$app/Contents/Info.plist"
+plutil -insert LSMinimumSystemVersion -string '15.4' "$app/Contents/Info.plist"
+plutil -insert CFBundleIconFile -string AppIcon "$app/Contents/Info.plist"
+plutil -lint "$app/Contents/Info.plist"
+iconset=".build/$config/MatterDesk.iconset"
+swift Scripts/AppIcon.swift "$iconset"
+iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
+install -m 755 "$binary" "$app/Contents/MacOS/MatterDesk"
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+echo "$PWD/$app"

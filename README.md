@@ -6,7 +6,9 @@
 
 ## 中文
 
-用 Swift 编写的 macOS MCP 服务器。它通过系统自带的 `Matter.framework` 创建独立的 Matter fabric，在局域网内发现、配对和控制设备。
+**Matter Desk 0.5.0** 包含一个 macOS 桌面应用和 24 个 MCP 工具。两者共用系统 `Matter.framework` 和本机独立的 Fabric，在局域网内管理设备。
+
+[桌面端快速上手](docs/quick-start.md) · [真机验收与边界](docs/hardware-verification.md)
 
 [构建](#构建) · [接入 Codex](#接入-codex) · [用自然语言开关灯](#用自然语言开关灯) · [接入 Cursor](#接入-cursor) · [配对设备](#配对局域网设备) · [工具列表](#mcp-工具)
 
@@ -14,8 +16,10 @@
 
 - 扫描局域网里已经入网的 Matter 设备，以及正处于配对模式的设备
 - 用二维码内容或手动配对码做 commissioning / Multi-Admin 配对
-- 列出已配对设备，读取开关、亮度、颜色
-- 控制 On/Off、亮度、色温和色彩
+- 按端点查看设备类型、集群、属性、命令、固件、网络和控制器名额
+- 显示温湿度、占用、门磁、电池、功率和电能等读数，支持实时订阅与曲线
+- 控制开关、亮度、色温、色彩、窗帘、风机和温控器，支持逐台只读权限
+- 执行只读验收和可恢复的灯光测试，导出 JSON 或 Markdown 报告
 - 读取 Matter 属性、调用集群命令
 - 打开配对窗口，把设备再分享给 Apple Home、Home Assistant 或其他控制器
 
@@ -35,7 +39,22 @@ swift build -c release
 printf '%s\n' "$PWD/.build/release/swift-mcp-matter"
 ```
 
-首次启动时，请允许 macOS 的本地网络访问请求。服务通过 stdio 通信，直接运行时会等待 MCP 请求。由客户端启动即可。切换客户端前请先关闭使用同一份控制器数据的进程。
+首次启动时，请允许 macOS 的本地网络访问请求。服务通过 stdio 通信，直接运行时会等待 MCP 请求。由客户端启动即可。单独使用 CLI 时只有一个进程能持有控制器。需要多个客户端时，先启动桌面端，再启动各 MCP 客户端。应用通过仅限当前用户的 Unix 套接字转发会话，未开放 TCP 端口。可用 `matter_status.desktop` 核对是否连接到桌面端。
+
+### 桌面端和验收
+
+~~~bash
+Scripts/build-app.sh release
+open ".build/release/Matter Desk.app"
+swift test --disable-automatic-resolution
+python3 Scripts/verify.py
+python3 Scripts/verify.py --multi --controllers --report .build/check.json
+~~~
+
+- `verify.py` 默认只检查协议和工具定义。`--live` 读取已配对设备并执行只读验收，`--multi` 还检查并发订阅隔离，`--controllers` 另查厂商授权统计。报告需使用新的路径。脚本不发送控制命令。
+- 点击「设备总览 → 控制器总览」可一次核对各台设备的授权、剩余名额和本机所在分组。支持筛选已满设备和导出匿名序号表。列表数量与设备报告不符时，保留未核实状态。
+- 在应用中按 ⌘O，或执行 `.build/release/swift-mcp-matter --inspect-ha 设备诊断.json`，可离线查看 HA 导出的单台设备诊断。仅显示缓存快照，节点号不可用于本机控制。
+- `Scripts/package.sh` 会在 `dist/` 生成当前架构的本机签名应用、命令行、使用说明、校验和与 ZIP。可以把新的输出目录作为第一个参数。更新应用后退出旧版本并重启。
 
 ### 接入 Codex
 
@@ -64,7 +83,7 @@ default_tools_approval_mode = "prompt"
 enabled_tools = ["matter_status", "list_devices", "get_device", "set_on_off"]
 ```
 
-`set_on_off` 也能控制插座等设备。工具白名单无法限制到某一盏灯。请先选一盏当前关闭的灯，将“测试灯”换成 `list_devices` 返回的本地名称，然后逐条发送以下指令。
+`set_on_off` 也能控制插座等设备。请在桌面端「设备设置」中仅对目标灯取消只读，其他设备保留只读。请先选一盏当前关闭的灯，将“测试灯”换成 `list_devices` 返回的本地名称，然后逐条发送以下指令。
 
 > 找到“测试灯”，确认它是灯具，且只有一个匹配的开关端点。如果目标不明确，先问我。如果灯已关闭，请打开它，再读取实际状态。
 
@@ -95,8 +114,8 @@ enabled_tools = ["matter_status", "list_devices", "get_device", "set_on_off"]
 Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_devices` 中。本项目直接连接 Matter 设备，无需 Home Assistant API 令牌。使用 Multi-Admin 可以保留原有配对关系。
 
 1. 在原有平台打开配对窗口，生成临时配对码。以 Home Assistant 为例，打开目标 Matter 设备页，选择[共享设备](https://www.home-assistant.io/integrations/matter/#sharing-a-device-across-platforms)，再在弹窗中确认共享。
-2. 在可信的本地工具界面（如 [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) 的 stdio 模式）手动调用 `commission_device`，将配对码作为字符串填入 `payload`。上面的 Codex 只读配置未启用此工具。
-3. 调用 `list_devices` 查看结果。用返回的整数 `node_id` 调用 `get_device`，核对端点和状态。退出配对客户端后，再启动 Codex。
+2. 在 Matter Desk 点击「＋」，输入临时码或选择二维码图片。也可在可信的本地 MCP 客户端手动调用 `commission_device`，将配对码作为字符串填入 `payload`。新配对默认 `read_only=true`。已确认可控制的设备可显式传 `false`。
+3. 调用 `list_devices` 查看结果。用返回的整数 `node_id` 调用 `get_device`，核对端点和状态。如设备名额已满，先在原平台核对「管理结构」。同名 Test 可能属于不同的控制器，切勿仅凭名称或列表顺序移除。
 
 首次配对时，已在局域网广播的设备可使用二维码内容或手动配对码。需要配置 Wi-Fi 时提供 `wifi_ssid` 和 `wifi_password`，Thread 首次入网时提供 `thread_dataset_hex`。请勿将这些凭据、配对码或原始工具输出粘贴到聊天或公开仓库中。
 
@@ -108,31 +127,45 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 
 | 工具 | 作用 |
 |---|---|
-| `matter_status` | 查看 fabric 和控制器状态 |
-| `list_operational_devices` | 扫描局域网中已入网的 Matter 设备 |
-| `list_commissionable_devices` | 扫描正在配对的设备 |
-| `commission_device` | 配对设备 |
-| `list_devices` | 列出已配对设备及状态 |
-| `get_device` | 读取单个设备详情 |
-| `set_on_off` | 开 / 关 / 切换 |
-| `set_level` | 设置亮度 0-254 |
-| `set_color` | 设置颜色或色温 |
-| `read_attribute` | 读取任意属性 |
-| `invoke_command` | 调用任意命令 |
-| `open_commissioning_window` | 打开配对窗口 |
-| `forget_device` | 让控制器忘记某个节点 |
+| `matter_status` | 查看控制器状态、证书数和本机节点 |
+| `list_operational_devices` | 发现已入网的广播实例，数量可能多于设备数 |
+| `list_commissionable_devices` | 发现配对窗口已打开的设备 |
+| `commission_device` | 使用手动码或 MT: 配对，默认只读 |
+| `list_devices` | 分批读取已配对设备及其状态 |
+| `get_device` | 读取一台设备的端点、读数及权限 |
+| `inspect_capabilities` | 读取属性和命令清单，可按端点和集群筛选 |
+| `network_diagnostics` | 查看网络和控制器名额，可选 `include_controllers=true` 核对厂商占用 |
+| `preview_target` | 预览候选端点和只读限制，无控制指令 |
+| `watch_device` | 在当前会话开启设备订阅 |
+| `get_events` | 按 `after` 游标读取上报，检查 `gap` |
+| `stop_watch` | 停止当前会话的监听 |
+| `audit_device` | 执行 1–10 次只读检查 |
+| `run_light_test` | 实际开关灯、按能力调光与调色温，尝试恢复并回读，需 `confirm=true` |
+| `set_on_off` | 开启、关闭或切换 |
+| `set_level` | 亮度 0–254，过渡时间单位为 0.1 秒 |
+| `set_color` | 色相和饱和度，或色温（mired） |
+| `set_cover` | 开启、关闭、停止或按开启百分比定位 |
+| `set_fan` | 设置风速百分比并回读 |
+| `set_thermostat` | 按设备允许范围设置制热或制冷温度（°C） |
+| `read_attribute` | 读取指定属性 |
+| `invoke_command` | 调用集群命令，管理类操作另需确认 |
+| `open_commissioning_window` | 打开 180–900 秒的共享窗口，输出包含敏感配对信息 |
+| `forget_device` | 仅清除本机记录，需 `confirm=true`，设备端可能仍占用名额 |
 
 ### 开发与安全说明
 
 - 控制器将 fabric 密钥和节点数据保存在 `~/Library/Application Support/SwiftMCPMatter`。请勿提交、公开或随意删除此目录。
-- 当前版本使用 Matter 测试 Vendor ID，设备认证失败时会记录错误并继续配对。请仅在可信的测试环境中使用。
-- `invoke_command` 对门锁集群要求 `confirm=true`。客户端可自行填写该参数，涉及门锁等敏感操作时请在客户端另行要求人工确认。
+- 使用测试 Vendor ID。配对默认严格认证，生产设备首次配对前可运行 `python3 Scripts/refresh-trust.py` 从 [CSA 生产 DCL](https://on.dcl.csa-iot.org/dcl/pki/root-certificates) 同步 PAA 和 CD 签名证书，完成后重启控制器。只有桌面端能单次允许可信实验设备，例外会标为 `unverified_test_device`。
+- 旧记录保留原控制权限。新增配对默认只读，桌面端可修改本机权限。多路设备需明确指定 `endpoint`。原始命令的 `command_fields` 为 JSON 对象字符串，字段名用十进制编号。字节串需显式加 `base64:` 前缀。
+- 控制结果中 `acknowledged` 表示设备已应答，`verified` 表示回读匹配。窗帘可能仍在运动。灯光验收先检查 `restored`，再核对 `passed`。检查操作之间及命令回读时的状态，观察到冲突就停止写入。断电、强制退出或网络丢失仍可能导致恢复失败。
+- 门锁、网络配置、访问和凭据管理等通用命令需 `confirm=true`。客户端可自行传入该参数，敏感操作请在客户端另行要求人工确认。
+- 订阅按节点保留最近 256 条记录。按 `watch_id` 和 `next` 续读。当 `gap=true`、标识变化或客户端重连时，重新读取设备状态并建立游标。
 
 ---
 
 ## English
 
-A Swift MCP server for macOS. It uses Apple's `Matter.framework` to create its own Matter fabric and discover, commission and control devices on the LAN.
+**Matter Desk 0.5.0** combines a native macOS app and 24 MCP tools. Both use Apple's `Matter.framework` and one local fabric to manage devices over the LAN. [Hardware verification](docs/hardware-verification.md) covers the tested devices and limitations.
 
 [Build](#build) · [Codex](#connect-codex) · [Light control](#control-a-light-with-natural-language) · [Cursor](#use-with-cursor) · [Commissioning](#commission-lan-devices) · [Tools](#mcp-tools)
 
@@ -140,8 +173,10 @@ A Swift MCP server for macOS. It uses Apple's `Matter.framework` to create its o
 
 - Scan the LAN for commissioned Matter devices and devices in commissioning mode
 - Commission devices with a QR payload or manual pairing code, including Multi-Admin sharing
-- List commissioned devices and read on/off, brightness, and color
-- Control On/Off, level, color temperature, and color
+- Inspect types, endpoints, clusters, attributes, commands, firmware, network diagnostics and fabric capacity
+- Subscribe to temperature, humidity, occupancy, contact, battery, power and energy readings
+- Control lights, outlets, window coverings, fans and thermostats with per-device read-only settings
+- Run read-only checks and opt-in light tests with restoration checks, then export JSON or Markdown
 - Read arbitrary Matter attributes and invoke arbitrary commands
 - Open a commissioning window to share a device with Apple Home, Home Assistant, or another controller
 
@@ -161,7 +196,22 @@ swift build -c release
 printf '%s\n' "$PWD/.build/release/swift-mcp-matter"
 ```
 
-Grant local network access if macOS prompts you. The executable waits for MCP requests on stdio, so let the client launch it. Stop any other process using the same controller data before switching clients.
+Grant local network access if macOS prompts you. The executable waits for MCP requests on stdio, so let the client launch it. One standalone process can own the controller at a time. For concurrent clients, start Matter Desk first. Each stdio client then opens a separate MCP session through a same-user Unix socket. Check `matter_status.desktop` to see if the app owns the controller.
+
+### Desktop app and verification
+
+~~~bash
+Scripts/build-app.sh release
+open ".build/release/Matter Desk.app"
+swift test --disable-automatic-resolution
+python3 Scripts/verify.py
+python3 Scripts/verify.py --multi --controllers --report .build/check.json
+~~~
+
+- The default check only inspects the protocol and schemas. `--live` checks paired devices, `--multi` tests concurrent sessions and `--controllers` checks fabric counts by vendor. Supply a new path for each report. These checks never send control commands.
+- Open 设备总览 → 控制器总览 to check controller vendors, capacity and the local controller across devices. Filter for full devices or export a numbered Markdown table without device names or identifiers. Inconsistent counts are marked as unverified.
+- Use ⌘O in the app or run `.build/release/swift-mcp-matter --inspect-ha diagnostic.json` for an offline view of a single HA Matter device export. Treat the values as cached observations.
+- `Scripts/package.sh` writes a locally signed app, CLI, quick start, checksum and ZIP to `dist/` for the current architecture. Pass a new output directory as the first argument for another build. Quit the prior app before switching versions.
 
 ### Connect Codex
 
@@ -190,7 +240,7 @@ The configuration above is read-only. To control a light, **replace** the `enabl
 enabled_tools = ["matter_status", "list_devices", "get_device", "set_on_off"]
 ```
 
-`set_on_off` can also control outlets and other devices. The tool allowlist cannot restrict access to one light. Choose a light that is off. Replace “Test light” with its local name from `list_devices` and send these prompts one at a time.
+`set_on_off` can also control outlets and other devices. In Matter Desk, use the device settings to grant write access only to the target light. Choose a light that is off. Replace “Test light” with its local name from `list_devices` and send these prompts one at a time.
 
 > Find “Test light” and check that it is a light with exactly one matching on/off endpoint. Ask me first if the target is ambiguous. If the light is off, turn it on and read back its state.
 
@@ -221,8 +271,8 @@ Logs go to stderr. stdout is reserved for the MCP protocol.
 Devices already in Home Assistant or Apple Home do not automatically appear in `list_devices`. The server talks directly to Matter devices without a Home Assistant API token. Multi-Admin keeps the original pairing intact.
 
 1. Open a commissioning window in the existing platform to get a temporary pairing code. In Home Assistant, open the Matter device page, select [Share device](https://www.home-assistant.io/integrations/matter/#sharing-a-device-across-platforms) and confirm sharing in the dialog.
-2. In a trusted local tool interface such as [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) in stdio mode, manually call `commission_device` with the code as a string in `payload`. The read-only Codex example excludes this tool.
-3. Call `list_devices`, then pass the returned integer `node_id` to `get_device` to verify endpoints and state. Close the commissioning client before starting Codex.
+2. In Matter Desk, click + to enter the temporary code or open a QR image. You can also call `commission_device` in a trusted local MCP client with the code as the `payload` string. New pairings default to `read_only=true`. Set it to `false` explicitly only for devices you intend to control.
+3. Call `list_devices`, then pass the returned integer `node_id` to `get_device` to verify endpoints and state. If the device is full, check the live list of connected fabrics on the original platform. Multiple controllers can share a Test label. Do not remove an entry based on its name or order alone.
 
 For first-time commissioning, use the QR payload or manual code for devices already advertising on the LAN. Supply `wifi_ssid` and `wifi_password` if Wi-Fi setup is required, or `thread_dataset_hex` for initial Thread provisioning. Keep credentials, pairing codes and raw tool results out of chats and public repositories.
 
@@ -234,25 +284,39 @@ Each controller manages its own fabric, so the same device can have different no
 
 | Tool | Purpose |
 |---|---|
-| `matter_status` | Show fabric and controller status |
-| `list_operational_devices` | Scan commissioned Matter devices on the LAN |
-| `list_commissionable_devices` | Scan devices currently in commissioning mode |
-| `commission_device` | Commission a device |
-| `list_devices` | List commissioned devices and their state |
-| `get_device` | Read details for one device |
-| `set_on_off` | Turn on, off, or toggle |
-| `set_level` | Set brightness from 0 to 254 |
-| `set_color` | Set color or color temperature |
-| `read_attribute` | Read any attribute |
-| `invoke_command` | Invoke any command |
-| `open_commissioning_window` | Open a commissioning window |
-| `forget_device` | Make the controller forget a node |
+| `matter_status` | Controller, trust snapshot and local nodes |
+| `list_operational_devices` | Browse operational service instances, including per-fabric advertisements |
+| `list_commissionable_devices` | Browse commissionable devices |
+| `commission_device` | Commission with a manual or QR payload, read-only by default |
+| `list_devices` | List paired devices with current readings |
+| `get_device` | Read one device, its endpoints, readings and permissions |
+| `inspect_capabilities` | Get attributes and accepted commands by endpoint or cluster |
+| `network_diagnostics` | Read network metrics and capacity. Opt in to per-vendor counts with `include_controllers=true` |
+| `preview_target` | Preview target selection and restrictions without a write |
+| `watch_device` | Subscribe within this session |
+| `get_events` | Page reports with `after` and check for gaps |
+| `stop_watch` | Stop only this session’s subscription |
+| `audit_device` | Run 1–10 read-only checks |
+| `run_light_test` | Exercise a light, attempt restoration and verify the result. Requires `confirm=true` |
+| `set_on_off` | Turn on, turn off or toggle |
+| `set_level` | Level 0–254 with transition time in tenths of a second |
+| `set_color` | Hue and saturation or color temperature in mireds |
+| `set_cover` | Open, close, stop or set the percent open |
+| `set_fan` | Set the fan percentage and read it back |
+| `set_thermostat` | Set occupied heating or cooling targets in °C within reported limits |
+| `read_attribute` | Read an attribute by path |
+| `invoke_command` | Invoke a cluster command with extra confirmation for administrative operations |
+| `open_commissioning_window` | Open a 180–900 second window. The response contains sensitive setup codes |
+| `forget_device` | Forget local records with `confirm=true`. The device may retain the fabric |
 
 ### Development and security notes
 
 - The controller stores fabric keys and node data in `~/Library/Application Support/SwiftMCPMatter`. Keep this directory private, out of version control and intact.
-- This version uses a Matter test vendor ID and continues commissioning after logging a device attestation failure. Use it only in a trusted test environment.
-- `invoke_command` requires `confirm=true` for the door lock cluster. A client can supply this flag automatically. Require separate human approval for sensitive actions.
+- The controller uses a test vendor ID. Attestation is strict by default. Run `python3 Scripts/refresh-trust.py` to fetch production PAA and CD signing certificates from the [CSA DCL](https://on.dcl.csa-iot.org/dcl/pki/root-certificates), then restart. Only the desktop app offers a one-time exception for a trusted lab device, marked `unverified_test_device`.
+- Existing records keep their prior permissions. New devices default to read-only. Change local permissions in the app. Specify `endpoint` for ambiguous targets. Pass `command_fields` as a JSON object string with decimal field tags and prefix byte strings with `base64:`.
+- `acknowledged` records a response. `verified` indicates matching read-back. Covers may still be moving. For light tests, check `restored` before `passed`. The test stops writing if it observes a conflicting change between steps or during command read-back. Disconnection, power loss or force-quit can still prevent restoration.
+- Generic commands for door locks, networking, access and credential management require `confirm=true`. Clients can supply this flag automatically. Use independent human confirmation for sensitive operations.
+- Subscriptions retain the latest 256 entries per device. Follow `watch_id` and pass `next` as `after`. Refresh your baseline after a new watch ID, a reconnect or `gap=true`.
 
 ## License
 
