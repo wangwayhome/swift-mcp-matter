@@ -23,11 +23,25 @@ folder="$tmp/$name"
 mkdir -p "$folder/Scripts" "$folder/Licenses"
 ditto --norsrc "$app" "$folder/Matter Desk.app"
 install -m 755 "$binary" "$folder/swift-mcp-matter"
-install -m 755 Scripts/refresh-trust.py Scripts/verify.py Scripts/stability_report.py "$folder/Scripts/"
+# Mach-O debug maps retain the builder's absolute checkout paths. Remove
+# those entries from distribution copies only, then sign the modified files.
+for item in "$folder/swift-mcp-matter" "$folder/Matter Desk.app"; do
+    if codesign -d "$item" 2>/dev/null; then codesign --remove-signature "$item"; fi
+done
+for executable in "$folder/swift-mcp-matter" "$folder/Matter Desk.app/Contents/MacOS/MatterDesk"; do
+    xcrun strip -S "$executable"
+    if LC_ALL=C grep -aFq -- "$PWD/" "$executable"; then
+        echo "Build path remains in the packaged executable." >&2
+        exit 1
+    fi
+done
+codesign --force --sign - "$folder/swift-mcp-matter"
+codesign --force --sign - "$folder/Matter Desk.app"
+install -m 755 Scripts/refresh-trust.py Scripts/verify.py Scripts/stability_report.py Scripts/capture_trace.py "$folder/Scripts/"
 install -m 644 Scripts/stability-report.html "$folder/Scripts/"
 cp LICENSE "$folder/"
 cp docs/quick-start.md "$folder/README.md"
-cp docs/lab.md "$folder/"
+cp docs/lab.md docs/replay.md "$folder/"
 for repo in .build/checkouts/*; do
     dependency="$(basename "$repo")"
     dir="$folder/Licenses/$dependency"

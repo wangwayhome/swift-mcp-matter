@@ -6,9 +6,9 @@
 
 ## 中文
 
-**Matter Desk 1.0.0** 包含一个 macOS 桌面应用和 32 个 MCP 工具。两者共用系统 `Matter.framework` 和本机独立的 Fabric，在局域网内管理设备。
+**Matter Desk 1.1.0** 包含一个 macOS 桌面应用和 35 个 MCP 工具。两者共用系统 `Matter.framework` 和本机独立的 Fabric，在局域网内管理设备。
 
-[桌面端快速上手](docs/quick-start.md) · [真机验收与边界](docs/hardware-verification.md)
+[桌面端快速上手](docs/quick-start.md) · [订阅回放与 HA 历史对照](docs/replay.md) · [真机验收与边界](docs/hardware-verification.md)
 
 [构建](#构建) · [接入 Codex](#接入-codex) · [用自然语言开关灯](#用自然语言开关灯) · [接入 Cursor](#接入-cursor) · [配对设备](#配对局域网设备) · [工具列表](#mcp-工具)
 
@@ -18,6 +18,7 @@
 - 用二维码内容或手动配对码做 commissioning / Multi-Admin 配对
 - 按端点查看设备类型、集群、属性、命令、固件、网络和控制器名额
 - 显示温湿度、占用、门磁、电池、功率和电能等读数，支持实时订阅与曲线
+- 回放单台设备最近 16,384 条订阅记录，将变化与 HA 导出的历史 CSV 逐项对照，导出离线交互报告
 - 控制开关、亮度、色温、色彩、窗帘、风机和温控器，为每台设备单独设置桌面与 MCP 权限
 - 多设备定时采样，记录连接恢复、响应耗时及状态变化，在升级前后对比能力，核对 HA 诊断缓存
 - 执行只读验收和可恢复的灯光测试，导出 JSON 或 Markdown 报告
@@ -141,7 +142,10 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 | `network_diagnostics` | 查看网络和控制器名额，可选 `include_controllers=true` 核对厂商占用 |
 | `preview_target` | 预览候选端点和只读限制，无控制指令 |
 | `watch_device` | 在当前会话开启设备订阅 |
-| `get_events` | 按 `after` 游标读取上报，检查 `gap` |
+| `get_events` | 按 `after` 游标读取最近 256 条，建议同时传 `watch_id` |
+| `get_watch_health` | 获取订阅的报告数、值变化、离线、恢复、保留与覆盖数量 |
+| `get_watch_timeline` | 使用 `watch_id` 和 `through` 分页读取回放，每页最多 512 条 |
+| `compare_ha_history` | 将 `--ha-history-reference` 输出与本次订阅中指定测量项的变化对照 |
 | `stop_watch` | 停止当前会话的监听 |
 | `start_stability_test` | 指定节点或 `all_devices=true` 开始只读采样 |
 | `get_stability_report` | 查看最新或指定测试，`details=true` 包含逐轮数据 |
@@ -171,13 +175,13 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 - 旧记录保留原控制权限。新增配对默认只读，桌面端可修改本机权限。多路设备需明确指定 `endpoint`。原始命令的 `command_fields` 为 JSON 对象字符串，字段名用十进制编号。字节串需显式加 `base64:` 前缀。
 - 控制结果中 `acknowledged` 表示设备已应答，`verified` 表示回读匹配。窗帘可能仍在运动。灯光验收先检查 `restored`，再核对 `passed`。检查操作之间及命令回读时的状态，观察到冲突就停止写入。断电、强制退出或网络丢失仍可能导致恢复失败。
 - 门锁、网络配置、访问和凭据管理等通用命令需 `confirm=true`。客户端可自行传入该参数，敏感操作请在客户端另行要求人工确认。
-- 订阅按节点保留最近 256 条记录。按 `watch_id` 和 `next` 续读。当 `gap=true`、标识变化或客户端重连时，重新读取设备状态并建立游标。
+- 每台设备的订阅在内存保留最多 16,384 条。短窗口 `get_events` 出现 `gap=true` 时，可用同一 `watch_id` 回查 `get_watch_timeline`。长窗口也有缺口时应标记缺失并重新读取状态。客户端重连需重新加入，订阅标识不同应重建游标。
 
 ---
 
 ## English
 
-**Matter Desk 1.0.0** combines a native macOS app and 32 MCP tools. Both use Apple's `Matter.framework` and one local fabric to manage devices over the LAN. [Hardware verification](docs/hardware-verification.md) covers the tested devices and limitations.
+**Matter Desk 1.1.0** combines a native macOS app and 35 MCP tools. Both use Apple's `Matter.framework` and one local fabric to manage devices over the LAN. [Hardware verification](docs/hardware-verification.md) covers the tested devices and limitations.
 
 [Build](#build) · [Codex](#connect-codex) · [Light control](#control-a-light-with-natural-language) · [Cursor](#use-with-cursor) · [Commissioning](#commission-lan-devices) · [Tools](#mcp-tools)
 
@@ -187,6 +191,7 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 - Commission devices with a QR payload or manual pairing code, including Multi-Admin sharing
 - Inspect types, endpoints, clusters, attributes, commands, firmware, network diagnostics and fabric capacity
 - Subscribe to temperature, humidity, occupancy, contact, battery, power and energy readings
+- Replay up to 16,384 events per device, compare changes with Home Assistant History CSV exports and build [offline interactive reports](docs/replay.md#command-line)
 - Control lights, outlets, window coverings, fans and thermostats with separate per-device desktop and MCP permissions
 - Monitor reachability and latency across devices, compare hardware profiles and check cached HA data against fresh Matter reads
 - Run read-only checks and opt-in light tests with restoration checks, then export JSON or Markdown
@@ -310,7 +315,10 @@ Each controller manages its own fabric, so the same device can have different no
 | `network_diagnostics` | Read network metrics and capacity. Opt in to per-vendor counts with `include_controllers=true` |
 | `preview_target` | Preview target selection and restrictions without a write |
 | `watch_device` | Subscribe within this session |
-| `get_events` | Page reports with `after` and check for gaps |
+| `get_events` | Page the latest 256 events with `after` and optional `watch_id` |
+| `get_watch_health` | Check report counts, changes, reachability transitions and retention |
+| `get_watch_timeline` | Use `watch_id` and `through` to read up to 512 retained events per page |
+| `compare_ha_history` | Compare a selected channel against `--ha-history-reference` data |
 | `stop_watch` | Stop only this session’s subscription |
 | `start_stability_test` | Start a finite read-only run for one node or `all_devices=true` |
 | `get_stability_report` | Read a recent run by ID or the latest run. Use `details=true` for samples |
@@ -340,7 +348,7 @@ Each controller manages its own fabric, so the same device can have different no
 - Existing records keep their prior permissions. New devices default to read-only. Change local permissions in the app. Specify `endpoint` for ambiguous targets. Pass `command_fields` as a JSON object string with decimal field tags and prefix byte strings with `base64:`.
 - `acknowledged` records a response. `verified` indicates matching read-back. Covers may still be moving. For light tests, check `restored` before `passed`. The test stops writing if it observes a conflicting change between steps or during command read-back. Disconnection, power loss or force-quit can still prevent restoration.
 - Generic commands for door locks, networking, access and credential management require `confirm=true`. Clients can supply this flag automatically. Use independent human confirmation for sensitive operations.
-- Subscriptions retain the latest 256 entries per device. Follow `watch_id` and pass `next` as `after`. Refresh your baseline after a new watch ID, a reconnect or `gap=true`.
+- Subscriptions keep up to 16,384 entries per device in memory. If `get_events` reports a gap, try `get_watch_timeline` with the same watch ID and cursor. Mark any remaining gap and refresh the baseline. Rejoin after reconnecting. Start a new cursor if the watch ID changes.
 
 ## License
 

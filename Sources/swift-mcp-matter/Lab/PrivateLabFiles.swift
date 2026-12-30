@@ -14,6 +14,13 @@ struct PrivateLabFiles: Sendable {
     }
 
     static func read<T: Decodable>(_ type: T.Type, at url: URL, limit: Int) throws -> T {
+        let data = try boundedData(at: url, limit: limit)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(T.self, from: data)
+    }
+
+    static func boundedData(at url: URL, limit: Int) throws -> Data {
         let properties = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey])
         guard properties.isRegularFile == true, properties.isSymbolicLink != true,
               let size = properties.fileSize, size > 0, size <= limit else {
@@ -23,9 +30,7 @@ struct PrivateLabFiles: Sendable {
         defer { try? handle.close() }
         let data = try handle.read(upToCount: limit + 1) ?? Data()
         guard data.count <= limit else { throw MatterError.invalidArgument("文件过大") }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(T.self, from: data)
+        return data
     }
 
     func load<T: Decodable>(_ type: T.Type, from file: FileName) throws -> T? {

@@ -1,8 +1,6 @@
 import Foundation
 
 extension MeasurementSpec {
-    var isBoolean: Bool { ["on", "state", "bridged_reachable", "occupied"].contains(key) }
-
     // Avoid noisy counters and network diagnostics. They change even for an idle device.
     static let comparable = all.filter { ![0x33, 0x35, 0x36].contains($0.cluster) }
 }
@@ -85,13 +83,7 @@ struct HAReference: Codable, Sendable {
             for (key, reading) in ep.readings {
                 guard let spec = specs[key], ep.clusters.contains(spec.cluster),
                       spec.isBoolean == (reading.flag != nil) else { throw invalid }
-                if let number = reading.number {
-                    let scaled = number * spec.divisor
-                    guard scaled.isFinite, abs(scaled) <= Double(UInt64.max),
-                          abs(scaled.rounded() - scaled) < 0.000_001 else { throw invalid }
-                    let raw: Any = spec.cluster == 0x91 ? ["0": scaled.rounded()] : scaled.rounded()
-                    guard spec.decode(raw) != nil else { throw invalid }
-                }
+                if let number = reading.number, !spec.acceptsNormalized(number) { throw invalid }
             }
         }
     }

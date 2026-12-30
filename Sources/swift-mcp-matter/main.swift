@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 
 enum AppVersion {
-    static let current = "1.0.0"
+    static let current = "1.1.0"
 }
 
 @main
@@ -22,6 +22,14 @@ enum SwiftMCPMatter {
                   swift-mcp-matter --ha-reference FILE  为 compare_ha_snapshot 提取精简对照 JSON
                   swift-mcp-matter --compare-profiles BEFORE AFTER
                                                         离线比较两份能力清单 JSON
+                  swift-mcp-matter --trace-summary TRACE.json
+                                                        离线检查回放的序号与测量项
+                  swift-mcp-matter --ha-history-reference HISTORY.csv ENTITY
+                                                        生成不含实体名的单项历史数据
+                  swift-mcp-matter --compare-ha-history TRACE.json EP KEY HISTORY.csv ENTITY [WINDOW_MS]
+                                                        对照两端的历史变化，默认窗口 2000 毫秒
+                  swift-mcp-matter --history-report TRACE.json HISTORY.csv OUT.html EP KEY ENTITY [EP KEY ENTITY ...]
+                                                        创建 1–6 个测量项的离线交互报告
                   swift-mcp-matter --version            显示版本
                   swift-mcp-matter --help               显示帮助
 
@@ -32,6 +40,11 @@ enum SwiftMCPMatter {
             return
         }
         if args == ["--version"] { print(AppVersion.current); return }
+        if let command = args.first, ReplayCommand.flags.contains(command) {
+            do { print(try ReplayCommand.run(args)) }
+            catch { Log.error(error.localizedDescription); Foundation.exit(1) }
+            return
+        }
         if args.first == "--compare-profiles" {
             do {
                 guard args.count == 3 else {

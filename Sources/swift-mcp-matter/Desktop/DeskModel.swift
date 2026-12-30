@@ -5,6 +5,7 @@ import Combine
 final class DeskModel: ObservableObject {
     let controller = MatterController.shared
     let owner = UUID()
+    let replay = ReplayWorkspace()
     @Published var records: [DeviceRecord] = []
     @Published var devices: [UInt64: DeviceSnapshot] = [:]
     @Published var errors: [UInt64: String] = [:]
@@ -115,6 +116,7 @@ final class DeskModel: ObservableObject {
             let ids = Set(records.map(\.id))
             for id in Set(watchers.keys).union(devices.keys).union(errors.keys) where !ids.contains(id) {
                 paused.remove(id)
+                if replay.snapshot?.node == id { replay.clear() }
                 await controller.unwatch(id, owner: owner)
                 watchers[id] = nil
                 events[id] = nil
@@ -140,8 +142,10 @@ final class DeskModel: ObservableObject {
                 watchers[id] = try await controller.watch(id, owner: owner)
                 events[id] = watchers[id]?.current()
             }
-            let updated = try await controller.snapshot(id)
+            var updated = try await controller.snapshot(id)
             guard records.contains(where: { $0.id == id }) else { return }
+            // The UI may have harvested newer reports while the read was pending.
+            if let log = watchers[id]?.current() { updated.mergeReports(log, after: 0) }
             devices[id] = updated
             errors[id] = nil
         } catch is CancellationError {
@@ -163,6 +167,14 @@ final class DeskModel: ObservableObject {
         } catch { alert = error.localizedDescription }
     }
 
+    func health(_ id: UInt64) -> WatchHealth? { watchers[id]?.health() }
+
+    func freeze(_ id: UInt64) {
+        guard let watch = watchers[id], let record = records.first(where: { $0.id == id }) else { return }
+        replay.set(watch.snapshot(), node: id, title: title(record))
+        selected = .replay
+    }
+
     func live(_ id: UInt64) -> Bool { watchers[id] != nil }
     func reachable(_ id: UInt64) -> Bool {
         devices[id] != nil && errors[id] == nil && events[id]?.state != "unreachable"
@@ -179,11 +191,7 @@ final class DeskModel: ObservableObject {
             events[id] = log
             if stale && log.state == "reachable" { Task { await refresh(id) } }
             guard var device = devices[id] else { continue }
-            for event in log.events where event.id > before && event.date >= device.date {
-                guard let path = event.path, event.kind == "change" || event.kind == "initial",
-                      let index = device.endpoints.firstIndex(where: { $0.id == path.endpoint }) else { continue }
-                device.endpoints[index].readings[event.label] = event.value
-            }
+            device.mergeReports(log, after: before)
             devices[id] = device
         }
     }
@@ -244,5 +252,20 @@ final class DeskModel: ObservableObject {
             try Data(text.utf8).write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         } catch { alert = error.localizedDescription }
+    }
+}
+
+extension DeviceSnapshot {
+    mutating func mergeReports(_ log: EventBuffer, after cursor: Int) {
+        let cutoff = readingsRequestedAt ?? date
+        for item in log.events where item.id > cursor && item.date >= cutoff {
+            guard let path = item.path, item.kind == "change" || item.kind == "initial",
+                  let index = endpoints.firstIndex(where: { $0.id == path.endpoint }),
+                  endpoints[index].clusters.contains(path.cluster) else { continue }
+            // A watch can initially replay cached values. During an explicit
+            // read, an initial report may fill a missing value but not undo it.
+            if item.kind == "initial", item.date < date, endpoints[index].readings[item.label] != nil { continue }
+            endpoints[index].readings[item.label] = item.value
+        }
     }
 }

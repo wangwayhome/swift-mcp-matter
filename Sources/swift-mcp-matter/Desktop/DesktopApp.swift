@@ -4,7 +4,7 @@ import SwiftUI
 typealias ViewState<Value> = SwiftUI.State<Value>
 
 enum DeskPage: Hashable {
-    case overview, lab, operations, device(UInt64)
+    case overview, lab, replay, operations, device(UInt64)
 }
 
 final class DeskDelegate: NSObject, NSApplicationDelegate {
@@ -43,6 +43,7 @@ private struct DeskMenu: View {
     var body: some View {
         Button("打开 Matter Desk") { show(.overview) }
         Button(model.stability.current?.state == .running ? "查看稳定性进度" : "验收中心") { show(DeskPage.lab) }
+        Button("订阅回放") { show(.replay) }
         Divider()
         ForEach(model.records) { record in
             Button {
@@ -80,6 +81,7 @@ private struct Dashboard: View {
                         Text("采样中").font(.caption).foregroundStyle(.secondary)
                     }
                 }.tag(DeskPage.lab)
+                Label("订阅回放", systemImage: "clock.arrow.circlepath").tag(DeskPage.replay)
                 Label("MCP 调用记录", systemImage: "list.bullet.rectangle").tag(DeskPage.operations)
                 Section("本机设备") {
                     ForEach(filtered) { record in
@@ -114,6 +116,8 @@ private struct Dashboard: View {
                     ProgressView("正在启动 Matter…")
                 } else if model.selected == DeskPage.lab {
                     LabView(model: model)
+                } else if model.selected == DeskPage.replay {
+                    ReplayDashboard(model: model, workspace: model.replay)
                 } else if model.selected == DeskPage.operations {
                     OperationsView(model: model)
                 } else if case .device(let id) = model.selected, let record = model.records.first(where: { $0.id == id }) {

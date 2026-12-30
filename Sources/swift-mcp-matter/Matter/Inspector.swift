@@ -45,6 +45,7 @@ struct DeviceSnapshot: Identifiable, Sendable {
     var warnings: [String]
     let date: Date
     let latencyMS: Int
+    var readingsRequestedAt: Date? = nil
     var id: UInt64 { record.nodeID }
     var name: String { [record.name, nodeLabel, product].compactMap { $0 }.first { !$0.isEmpty } ?? "设备 #\(id)" }
 
@@ -110,6 +111,7 @@ extension MatterController {
         var (endpoints, warnings) = try values.topology()
         var readings = AttributeValues()
         let paths = endpoints.flatMap { ep in ep.specs.map { $0.path(ep.id).request } }
+        let requestDate = Date()
         do {
             readings = try await attributes(device, [AttributeKey(0, 0x28, 8).request, AttributeKey(0, 0x3e, 1).request] + paths)
         } catch is CancellationError {
@@ -125,7 +127,8 @@ extension MatterController {
             hardware: readings[0, 0x28, 8] as? String, localFabricLabel: readings.localFabricLabel,
             vendorID: (values[0, 0x28, 2] as? NSNumber)?.uint16Value,
             productID: (values[0, 0x28, 4] as? NSNumber)?.uint16Value, endpoints: endpoints, warnings: warnings,
-            date: Date(), latencyMS: Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000))
+            date: Date(), latencyMS: Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000),
+            readingsRequestedAt: requestDate)
     }
 
     func inspectDeviceObject(nodeID: UInt64) async throws -> [String: Any] {

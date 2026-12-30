@@ -17,12 +17,13 @@ struct ActivityPanel: View {
                     .font(.headline)
                 Spacer()
                 Toggle("显示初始值", isOn: $includeInitial)
+                Button("订阅回放") { model.freeze(id) }.disabled(!model.live(id))
                 Button(model.live(id) ? "停止订阅" : "开始订阅") {
                     busy = true
                     Task { await model.toggleWatch(id); busy = false }
                 }.disabled(busy)
             }
-            Text("保留本次订阅的最近 \(EventBuffer.capacity) 条记录。停止订阅会清空本机窗口的记录。")
+            Text("这里显示最近 \(EventBuffer.capacity) 条。回放可检查最多 16,384 条。请在停止订阅前导出需要的历史。")
                 .font(.callout).foregroundStyle(.secondary)
             if let device = model.devices[id] {
                 ForEach(device.statusEndpoints) { ep in

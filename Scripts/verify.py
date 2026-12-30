@@ -23,11 +23,13 @@ open_commissioning_window forget_device inspect_capabilities network_diagnostics
 preview_target watch_device get_events stop_watch set_cover set_fan set_thermostat
 audit_device run_light_test start_stability_test get_stability_report stop_stability_test
 capture_device_profile save_device_baseline list_device_baselines compare_device_baseline compare_ha_snapshot
+get_watch_health get_watch_timeline compare_ha_history
 """.split())
 READS = set("""
 matter_status list_devices get_device read_attribute inspect_capabilities
 network_diagnostics preview_target watch_device get_events stop_watch audit_device get_stability_report
 capture_device_profile list_device_baselines compare_device_baseline compare_ha_snapshot
+get_watch_health get_watch_timeline compare_ha_history
 """.split())
 
 
@@ -139,6 +141,14 @@ def protocol(client):
         schema = tools[name]["inputSchema"]
         check("confirm" in schema["required"] and schema["properties"]["confirm"].get("const") is True,
               f"Missing confirmation on {name}")
+    for name in ["get_watch_health", "get_watch_timeline", "compare_ha_history"]:
+        check({"node_id", "watch_id"} <= set(tools[name]["inputSchema"]["required"]),
+              f"Missing subscription identity on {name}")
+    timeline = tools["get_watch_timeline"]["inputSchema"]["properties"]
+    check(timeline["limit"]["maximum"] == 512 and "through" in timeline, "Unexpected timeline paging")
+    history = tools["compare_ha_history"]["inputSchema"]
+    check({"history_json", "key", "endpoint"} <= set(history["required"]) and
+          history["properties"]["history_json"]["maxLength"] == 524288, "Unexpected history schema")
     print(f"MCP v{client.info['version']} · {len(tools)} schemas OK", flush=True)
     return len(tools)
 
@@ -228,6 +238,43 @@ def audit(client, device, index, samples, controllers, profiles):
     return entry
 
 
+def expect_denied(client, name, **args):
+    try:
+        client.read(name, **args)
+    except ToolError:
+        return
+    raise RuntimeError(f"{name} accepted an invalid subscription")
+
+
+def check_timeline(client, node, token):
+    access = dict(node_id=node, watch_id=token)
+    health = client.read("get_watch_health", **access)
+    total = health["latest"]
+    check(health["capacity"] == 16384 and health["retained"] == min(16384, total) and
+          health["retained"] + health["evicted"] == total, "Inconsistent subscription retention")
+    # Pin the most recent events, even while live values change on a busy sensor.
+    first = max(0, total - 8)
+    cursor = first
+    pages = 0
+    while True:
+        reply = client.read("get_watch_timeline", after=cursor, through=total, limit=4, **access)
+        page = reply["page"]
+        end = min(total, cursor + 4)
+        check(reply["watch_id"] == token and page["format"] == 1 and not page["gap"] and
+              page["startedMS"] == health["started_ms"] and page["through"] == total and
+              page["next"] == end and page["complete"] is (end == total) and
+              [item["sequence"] for item in page["events"]] == list(range(cursor + 1, end + 1)),
+              "Timeline is inconsistent with health or does not honor its upper cursor")
+        pages += 1
+        cursor = end
+        if cursor == total:
+            break
+    for name in ("get_watch_health", "get_watch_timeline", "get_events"):
+        expect_denied(client, name, node_id=node, watch_id="invalid")
+    return {"retained": health["retained"], "evicted": health["evicted"],
+            "checked": total - first, "pages": pages, "stale_token_denied": True}
+
+
 def multi(binary, client, devices):
     with Client(binary) as second:
         check(second.read("matter_status")["desktop"], "Start Matter Desk before --multi")
@@ -243,17 +290,14 @@ def multi(binary, client, devices):
         w2 = second.read("watch_device", node_id=node)
         check(w1["watch_id"] == w2["watch_id"], "Clients did not join the same subscription")
         check(not client.read("stop_watch", node_id=node)["watching"], "Failed to leave subscription")
-        try:
-            client.read("get_events", node_id=node)
-        except ToolError:
-            pass
-        else:
-            raise RuntimeError("Stopped client can still read the stream")
+        for name in ("get_events", "get_watch_health", "get_watch_timeline"):
+            expect_denied(client, name, node_id=node, watch_id=w1["watch_id"])
+        timeline = check_timeline(second, node, w2["watch_id"])
         changes = 0
         start = time.monotonic()
         cursor = w2["latest"]
         while True:
-            result = second.read("get_events", node_id=node, after=cursor, limit=256)
+            result = second.read("get_events", node_id=node, watch_id=w2["watch_id"], after=cursor, limit=256)
             check(result["watching"] and result["watch_id"] == w2["watch_id"] and not result["gap"],
                   "Second session lost its subscription")
             changes += sum(e["kind"] == "change" for e in result["events"])
@@ -263,7 +307,7 @@ def multi(binary, client, devices):
             time.sleep(0.5)
         second.read("stop_watch", node_id=node)
         print(f"Session isolation OK · {changes} natural changes after first client left")
-        return {"isolated": True, "changes_after_stop": changes}
+        return {"isolated": True, "changes_after_stop": changes, "timeline": timeline}
 
 
 def anonymous_stability(report, devices):

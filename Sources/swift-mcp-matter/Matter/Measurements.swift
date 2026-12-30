@@ -50,6 +50,19 @@ struct MeasurementSpec: Sendable {
 
     func path(_ endpoint: UInt16) -> AttributeKey { AttributeKey(endpoint, cluster, attribute) }
 
+    var isBoolean: Bool { ["on", "state", "bridged_reachable", "occupied"].contains(key) }
+
+    // Stored readings use engineering units. Convert back to the integer wire
+    // value so imported traces and snapshots follow the same limits as reports.
+    func acceptsNormalized(_ number: Double) -> Bool {
+        if isBoolean { return number == 0 || number == 1 }
+        let scaled = number * divisor
+        guard scaled.isFinite, abs(scaled) <= Double(UInt64.max),
+              abs(scaled.rounded() - scaled) < 0.000_001 else { return false }
+        let raw: Any = cluster == 0x91 ? ["0": scaled.rounded()] : scaled.rounded()
+        return decode(raw) != nil
+    }
+
     func decode(_ value: Any?) -> Reading? {
         // CumulativeEnergyImported is an EnergyMeasurementStruct. Tag 0 is in mWh.
         let raw = cluster == 0x91 ? (value as? [String: Any])?["0"] : value
