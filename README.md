@@ -4,7 +4,7 @@
 
 **Matter Desk 1.3.0** is a native macOS app and a local Model Context Protocol (MCP) server. Inspect Matter devices, replay sensor readings and control a light from Codex or Cursor. The app and all 36 MCP tools share one local controller built on Apple’s `Matter.framework`.
 
-[Build from source](#build) · [Pair a device](#commission-lan-devices) · [Codex](#connect-codex) · [Cursor](#use-with-cursor) · [MCP tools](#mcp-tools)
+[40-second demo](#video-demo) · [Build from source](#build) · [Pair a device](#commission-lan-devices) · [Codex](#connect-codex) · [Cursor](#use-with-cursor) · [MCP tools](#mcp-tools)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
@@ -46,6 +46,14 @@ Let your MCP client launch the CLI. It waits for requests on standard input. Onl
 | Record and replay | Replay the last 16,384 entries per device. [Record up to 16 devices](docs/archives.md#command-line), rotate files automatically and view a shared timeline. Each device can store up to 262,144 records or 64 MiB per run. |
 | Compare results | Check overlapping recordings of the same subscription before joining them. Compare a recording or snapshot with Home Assistant (HA) History CSV exports in an [offline interactive report](docs/replay.md#command-line). |
 | Test hardware | Run read-only checks, compare capability profiles and measure response times. Opt in to light tests that attempt to restore the original state. Export results as JSON or Markdown. |
+
+## Video demo
+
+**English** · [日本語](README.ja.md#デモ動画) · [English + 日本語](README.zh-CN.md#演示视频)
+
+See how to adjust a light, replay temperature readings, record multiple devices and check response times using sample data.
+
+https://github.com/user-attachments/assets/66f9fca5-43a0-4fff-b2dc-dfe2efe7fa87
 
 ## Desktop app and verification
 

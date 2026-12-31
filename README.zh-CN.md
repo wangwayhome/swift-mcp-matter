@@ -4,7 +4,7 @@
 
 **Matter Desk 1.3.0** 包含原生 macOS 应用和本地 MCP 服务。你可以查看 Matter 设备、回放传感器读数，或通过 Codex 和 Cursor 控制灯光。桌面端与全部 36 个 MCP 工具共用基于 Apple `Matter.framework` 的本机控制器。
 
-[从源码构建](#构建) · [配对设备](#配对局域网设备) · [接入 Codex](#接入-codex) · [接入 Cursor](#接入-cursor) · [MCP 工具](#mcp-工具)
+[40 秒演示](#演示视频) · [从源码构建](#构建) · [配对设备](#配对局域网设备) · [接入 Codex](#接入-codex) · [接入 Cursor](#接入-cursor) · [MCP 工具](#mcp-工具)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/zh-CN/overview-dark.png">
@@ -49,6 +49,14 @@ printf '%s\n' "$PWD/.build/release/swift-mcp-matter"
 - 执行只读验收和可恢复的灯光测试，导出 JSON 或 Markdown 报告
 - 读取 Matter 属性、调用集群命令
 - 打开配对窗口，把设备再分享给 Apple Home、Home Assistant 或其他控制器
+
+## 演示视频
+
+[英文版](README.md#video-demo) · [日文版](README.ja.md#デモ動画) · **英日双语版**
+
+视频使用演示数据，展示如何调节灯光、回放温度曲线、同时记录多台设备的数据，以及测量设备响应时间。
+
+https://github.com/user-attachments/assets/750aee33-96b8-4a42-a16d-73477e2cdaa4
 
 ## 桌面端和验收
 

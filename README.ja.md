@@ -4,7 +4,7 @@
 
 **Matter Desk 1.3.0** は、Mac から Matter デバイスを操作するためのネイティブアプリとローカル MCP サーバーです。センサーの履歴をたどったり、Codex や Cursor から照明を操作したりできます。アプリと 36 個の MCP ツールは、Apple の `Matter.framework` を使った同じコントローラを共有します。
 
-[ビルド](#ビルド) · [ペアリング](#デバイスのペアリング) · [Codex](#codex-との接続) · [Cursor](#cursor-との接続) · [MCP ツール](#mcp-ツール)
+[40秒のデモ](#デモ動画) · [ビルド](#ビルド) · [ペアリング](#デバイスのペアリング) · [Codex](#codex-との接続) · [Cursor](#cursor-との接続) · [MCP ツール](#mcp-ツール)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ja/overview-dark.png">
@@ -46,6 +46,14 @@ CLI は標準入力でリクエストを待つため、MCP クライアントか
 | 記録と再生 | 各デバイスの直近 16,384 件を再生できます。[最大 16 台を同時に記録](docs/archives.md#command-line)し、自動分割したファイルを共通の時間軸で表示します。1 回の記録につき各デバイスで 262,144 件または 64 MiB が上限です。 |
 | 履歴の比較 | 同じ購読から作成した複数の記録は、重複する内容を照合してから結合できます。記録やスナップショットを Home Assistant（HA）の履歴 CSV と照合し、[オフラインレポート](docs/replay.md#command-line)を作成できます。 |
 | 実機での検証 | 読み取り専用のテスト、応答時間の測定、機能一覧の比較ができます。明示的に照明テストを行う場合は、操作後に元の状態への復帰を試みます。結果は JSON または Markdown で保存できます。 |
+
+## デモ動画
+
+[English](README.md#video-demo) · **日本語** · [English + 日本語](README.zh-CN.md#演示视频)
+
+サンプルデータを使って、照明の調整、温度履歴の再生、複数デバイスの同時記録、応答時間の測定を紹介します。
+
+https://github.com/user-attachments/assets/9b9fcdeb-d3f0-4dba-aefd-9e2fe283faa3
 
 ## デスクトップアプリと検証
 
