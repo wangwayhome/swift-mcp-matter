@@ -128,7 +128,7 @@ private struct ReplayInspector: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
-            if snapshot.trace.unavailablePrefix > 0 {
+            if snapshot.trace.unavailablePrefix > 0 && workspace.archive?.stats.volume == nil {
                 Label("订阅早期有 \(snapshot.trace.unavailablePrefix) 条记录已被覆盖，无法回放。", systemImage: "info.circle")
                     .foregroundStyle(.orange)
             }

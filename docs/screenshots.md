@@ -2,7 +2,7 @@
 
 [返回首页 / README](../README.md) · [快速上手](quick-start.md) · [真机验收记录](hardware-verification.md)
 
-以下截图由 Matter Desk 1.2.0 的 macOS 原生界面渲染。设备、房间、读数和测试结果均为演示数据。
+以下截图由 Matter Desk 1.3.0 的 macOS 原生界面渲染。设备、房间、读数和测试结果均为演示数据。
 
 These screenshots show the native macOS interface with sample devices, readings and test results. See [hardware verification](hardware-verification.md) for real device checks.
 
@@ -34,6 +34,14 @@ The sliders stage brightness and color temperature until you select Apply. The p
 The counters update while the chart stays fixed. Start a recording to keep future changes or compare a snapshot with Home Assistant History.
 
 ![温湿度传感器的订阅计数、连续归档入口和半小时温度曲线](screenshots/replay.png)
+
+## 归档中心 · Multi-device recording
+
+勾选设备后，查看首轮能保存的条数和预计卷数。选择每卷条数和时长，开始后可以单独停止一台。通过「打开目录」查看分卷和导出多设备活动报告。详见[归档使用说明](archives.md)。
+
+Select devices to preview how many records and files will be saved initially. Choose a duration and part size, then stop individual devices as needed. Open a recording directory to review all its parts or export a shared timeline.
+
+![归档中心显示所选设备、已覆盖的记录数、首轮记录量、归档时长和每卷条数](screenshots/archives.png)
 
 ## 验收中心 · Stability tests
 

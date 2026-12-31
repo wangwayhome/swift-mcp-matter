@@ -1,6 +1,6 @@
 # 订阅统计与连续归档
 
-在侧栏点「订阅回放」。顶部的「本机订阅」显示实时计数，点击设备行会固定一份回放。上面的计数会继续变化，下面的回放会保持在选中时刻。需要看新变化时点「取最新」。
+要给多台设备留存一晚的变化，可从侧栏进入「归档中心」。要看当前有多少记录，点「订阅回放」。顶部的「本机订阅」显示实时计数，点击设备行会固定一份回放。上面的计数会继续变化，下面的回放会保持在选中时刻。需要看新变化时点「取最新」。
 
 ## 一共有多少条
 
@@ -15,9 +15,30 @@
 
 暂停最后一个监听者或退出桌面应用会释放该订阅。重新开始时从新的序号计数。导出「订阅统计 JSON」可保存当时的数字，按本机列表顺序标号。设备序号随列表变化，不宜用于跨次识别。
 
-## 保存和重看
+## 多设备连续归档
 
-1. 选中正在订阅的设备，在「连续归档」选时长，点「开始归档…」。桌面端每次录一台，支持 5 分钟、1 小时、6 小时、12 小时和 24 小时。选择本机私有目录中的新文件。
+1. 在「归档中心」勾选 1–16 台已订阅设备。页面显示当前仍可保存的条数、预计卷数和已经被覆盖的记录。合计只算选中设备。开始前的缺失不能从内存补回。
+2. 选「仅当前」立即复制保留段，或选 5 分钟至 72 小时的预设时长。每卷可选 512、4,096、16,384 或 65,536 条。点「选择保存位置…」，选择本机私有目录。应用会创建一个新的 `Matter-时间戳` 子目录。
+3. 每台先保存当前可读的记录，再约每 15 秒追加。新数据到来时自动换卷，沿用原始序号。每台每次合计最多 262,144 条或 64 MiB，先到为准。缩小每卷条数只影响文件数量。请保持 Mac 清醒、联网、应用运行。
+4. 可单独点一台的「停止」，也可「全部停止并保存」。这两种方式均会补读最后一批。关闭窗口仍会录制，可从菜单栏返回。暂停某台的桌面订阅会结束该台的桌面归档。正常退出应用会结束所有桌面归档，重启后需手动开始新任务。
+5. 点「核对目录」或「打开目录…」，选择含 `session.json` 的目录。每行显示录制当时的列表序号。点击「回放」读取该设备全部分卷，按原始序号翻页或[对照 HA 历史](replay.md)。要只看单卷，可在「订阅回放」中打开 `.matterlog`。
+6. 在「目录快照」选择「导出 → 多设备活动 HTML」，把多台设备放到同一时间轴。选择记录、值变化、开关、离线或恢复等分类，切换各台峰值或统一比例。点击色块、拖动滑杆或按左右方向键查看同一时段的原始序号与计数。斜纹表示该台没有覆盖这个区间。时钟倒退或无法读取的设备只列状态。摘要 JSON 包含绝对时间，活动 HTML 只使用相对时间。
+
+**保存整个目录**　索引只保存录制参数、设备序号和每台本次归档的随机标识。各卷按 `device-1/part-0001.matterlog` 等名称排列。不要改名或只复制部分文件。每卷都会核对来源、顺序、结束标记和跨卷序号。损坏或遗漏一台的分卷时，仍可读取其他设备。单独打开后续卷，`in_prior_parts` 表示此前分卷已写入的条数，`missing_before` 仅指启动前已经缺失的条数。
+
+**正在录制或意外中断**　快照只包含已写完的批次。正在换卷时若提示缺少下一卷，稍后重新核对。未封存文件可能缺少末尾数据，安静的设备可能很久没有新批次。正在录制时，点「重新核对」更新目录快照，回放页的「重新读取」则只刷新当前设备。导出活动 HTML 时只统计快照中的记录，之后追加的批次留到下一次核对。若原记录已被改写，请重新核对后再导出。分卷和合并结果请用 1.3 或更高版本打开。
+
+## 核对重叠的独立归档
+
+同一设备在同一次订阅中先后录了两份独立文件，可以在「归档中心 → 合并归档…」选取 2–8 份，确认来源后另存一份新文件。支持 1.2 的单文件归档。已按卷保存的目录请用「打开目录…」，不必逐卷合并。
+
+- 原文件不含设备身份。多台设备可能恰好在同一毫秒开始订阅。只有自己能确认来源时才合并。程序会比对订阅起点、全部重叠记录的序号、接收时间和内容。每次扩展至少需要两个不同时刻的值变化作为重叠证据。
+- 按序号去重，保留最早一份的缺失数量、任何时钟倒退警告和最后一条记录对应的观测截止时间。合并前最多合计 524,288 条，合并后仍受 262,144 条和 64 MiB 限制。
+- 选中同一文件的副本、录制尚未封存、来源不符、缺口、连接中断、仅序号相邻或只有相同初值都会拒绝。无法把应用重启前后的两次订阅合为一段。
+
+## 单台保存和重看
+
+1. 选中正在订阅的设备，在「连续归档」选时长，点「开始归档…」。此入口每次录一台，支持 5 分钟、1 小时、6 小时、12 小时和 24 小时。选择本机私有目录中的新文件。
 2. 先保存当时还在内存的记录，此后每隔约 15 秒向文件追加新记录。每轮固定上界，每批最多 512 条。启动前已覆盖的记录会标明缺失数量。请保持 Mac 清醒、应用运行和订阅开启。
 3. 点「停止归档」会再读一次并写入结束标记。关闭窗口后仍可从菜单栏返回。暂停该设备的桌面订阅或正常退出应用会结束桌面端的归档。重启后不会自动续录。
 4. 点「查看已保存记录」或「打开归档…」。正在写入的文件只能看到上次读取时已完整写入的批次，点「重新读取」取得新快照。每份文件最多 262,144 条或 64 MiB，先到为准。达到上限后另选新文件开始。
@@ -35,7 +56,7 @@
 
 ## Command line
 
-Use the executable in the unpacked directory. In a checkout use `.build/release/swift-mcp-matter`. Only the first two commands need a running Matter Desk desktop (1.1 or later). Choose the current 1-based sample from `list_devices`. The sample and entity below are examples. The recorder runs in the foreground. Use Ctrl-C to drain pending pages and stop, or specify zero seconds to copy only the retained records.
+Use the executable in the unpacked directory. In a checkout use `.build/release/swift-mcp-matter`. Only the watch summary and recording commands need a running desktop (1.1 or later). Choose the current 1-based sample from `list_devices`. The sample and entity below are examples. The recorder runs in the foreground. Use Ctrl-C to drain pending pages and stop, or specify zero seconds to copy only the retained records.
 
 ~~~bash
 umask 077
@@ -46,6 +67,24 @@ umask 077
 ./swift-mcp-matter --compare-ha-history session.matterlog 1 temperature_c history.csv sensor.temperature
 ./swift-mcp-matter --history-report session.matterlog history.csv report.html 1 temperature_c sensor.temperature
 ~~~
+
+### Multiple devices and rotation
+
+Use a new directory for each run. Select 1–16 distinct list positions, a duration in seconds (0–259,200) and an optional record count per part (512, 4096, 16384 by default, or 65536). The example saves the first two devices for up to 12 hours. Ctrl-C drains each active recorder. Use zero seconds for a single snapshot. Each device is limited to 262,144 records or 64 MiB across all parts. A stopped or failed device leaves the other recorders running.
+
+~~~bash
+./swift-mcp-matter --record-group 1,2 43200 overnight 16384
+./swift-mcp-matter --group-summary overnight
+./swift-mcp-matter --group-report overnight activity-by-device.html
+./swift-mcp-matter --archive-summary overnight/device-1
+./swift-mcp-matter --history-report overnight/device-1 history.csv overnight.html 1 temperature_c sensor.temperature
+~~~
+
+Keep the entire directory with its `session.json` index. The directory for one device works as an input wherever a single archive is accepted. A full track keeps baselines, outage episodes and original sequence numbers across parts. Only the final part can be unsealed. Missing or mixed parts are reported per device. The group commands for recording and summary exit nonzero for any incomplete device, including a live snapshot or a capacity stop. Check each row for the reason. Counts exclude unreadable tracks. The offline HTML timeline also excludes clocks that ran backwards.
+
+For independent recordings of **the same watch**, run `./swift-mcp-matter --archive-join new.matterlog first.matterlog second.matterlog`. Select 2–8 sealed recordings with overlapping events, including value changes at two distinct receipt times. The command checks all overlapping fields and writes each sequence once. Adjacent ranges, conflicting events, gaps and separate subscriptions cannot be joined. Verify the source yourself. Matching start times alone do not identify a device.
+
+### Counters and segments
 
 `--watch-summary` temporarily joins the listed devices. It can start a watch if none is active. It returns sample numbers, counts and timestamps. A 1.1 desktop has no live activity counters, so that field is null. An MCP client can call `get_watch_overview` with no arguments to inspect only its own joined watches. This tool does not start a watch. Leaving one client never stops other clients' subscriptions.
 
@@ -61,7 +100,7 @@ umask 077
 | Archive field | Meaning |
 | --- | --- |
 | `missing_before` | Earlier records already unavailable when recording started |
-| `end` | `duration`, `stopped`, `capacity`, `gap` or `disconnected`. A gap or disconnect ends recording and returns a nonzero CLI status. No automatic stitching |
+| `end` | `duration`, `stopped`, `capacity`, `gap`, `disconnected`, `rotated` (a following part is required) or `joined` (validated offline merge). Gaps and disconnects end the affected recording |
 | `sealed` | A closing block was found. Check `end` to see why recording stopped |
 | `unfinished_bytes` | Bytes after the last complete line of an unsealed file. Only complete blocks are read. Broken, reordered or mixed completed blocks fail validation |
 | `clock_reversed` | A clock regression was observed. Inspect records in sequence order |

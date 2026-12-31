@@ -4,14 +4,16 @@ import SwiftUI
 typealias ViewState<Value> = SwiftUI.State<Value>
 
 enum DeskPage: Hashable {
-    case overview, lab, replay, operations, device(UInt64)
+    case overview, lab, replay, archives, operations, device(UInt64)
 }
 
 final class DeskDelegate: NSObject, NSApplicationDelegate {
     weak var recording: ArchiveRecording?
+    weak var archives: ArchiveCenter?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task { @MainActor in
+            await archives?.stop()
             await recording?.stop()
             await MatterController.shared.finish()
             sender.reply(toApplicationShouldTerminate: true)
@@ -26,11 +28,14 @@ struct DesktopApp: App {
 
     var body: some Scene {
         Window("Matter Desk", id: "main") {
-            Dashboard(model: model).onAppear { delegate.recording = model.recording }
+            Dashboard(model: model).onAppear {
+                delegate.recording = model.recording
+                delegate.archives = model.archives
+            }
         }
             .defaultSize(width: 1110, height: 755)
         MenuBarExtra("Matter Desk", systemImage: "dot.radiowaves.left.and.right") {
-            DeskMenu(model: model, recording: model.recording)
+            DeskMenu(model: model, recording: model.recording, archives: model.archives)
         }
     }
 }
@@ -38,6 +43,7 @@ struct DesktopApp: App {
 private struct DeskMenu: View {
     @ObservedObject var model: DeskModel
     @ObservedObject var recording: ArchiveRecording
+    @ObservedObject var archives: ArchiveCenter
     @Environment(\.openWindow) private var openWindow
 
     private func show(_ page: DeskPage) {
@@ -50,6 +56,7 @@ private struct DeskMenu: View {
         Button("打开 Matter Desk") { show(.overview) }
         Button(model.stability.current?.state == .running ? "查看稳定性进度" : "验收中心") { show(DeskPage.lab) }
         Button(recording.active ? "查看正在进行的归档" : "订阅回放") { show(.replay) }
+        Button(archives.active ? "归档中心 · \(archives.runningCount) 台录制中" : "归档中心") { show(.archives) }
         Divider()
         ForEach(model.records) { record in
             Button {
@@ -88,6 +95,7 @@ private struct Dashboard: View {
                     }
                 }.tag(DeskPage.lab)
                 Label("订阅回放", systemImage: "clock.arrow.circlepath").tag(DeskPage.replay)
+                ArchiveCenterLabel(archives: model.archives).tag(DeskPage.archives)
                 Label("MCP 调用记录", systemImage: "list.bullet.rectangle").tag(DeskPage.operations)
                 Section("本机设备") {
                     ForEach(filtered) { record in
@@ -124,6 +132,8 @@ private struct Dashboard: View {
                     LabView(model: model)
                 } else if model.selected == DeskPage.replay {
                     ReplayDashboard(model: model, workspace: model.replay)
+                } else if model.selected == DeskPage.archives {
+                    ArchiveCenterView(model: model, center: model.archives, workspace: model.replay)
                 } else if model.selected == DeskPage.operations {
                     OperationsView(model: model)
                 } else if case .device(let id) = model.selected, let record = model.records.first(where: { $0.id == id }) {

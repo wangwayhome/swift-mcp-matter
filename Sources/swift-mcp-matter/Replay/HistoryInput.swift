@@ -55,7 +55,8 @@ struct HistoryInput: Sendable {
     }
 
     static func load(_ url: URL) throws -> HistoryInput {
-        if url.pathExtension.lowercased() == "matterlog" {
+        let folder = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory
+        if url.pathExtension.lowercased() == "matterlog" || folder == true {
             return try HistoryInput(archive: WatchArchive.load(url))
         }
         return try HistoryInput(trace: WatchTrace.load(url))

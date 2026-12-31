@@ -83,20 +83,30 @@ struct ArchiveNavigator: View {
     private var stats: ArchiveStats { archive.stats }
     private var end: Int { min(stats.through, first + WatchTrace.capacity - 1) }
 
+    nonisolated static func unsealedNote(_ bytes: Int) -> String {
+        let message = "文件可能仍在写入或已中断。只显示已写完的批次。"
+        return bytes > 0 ? message + "已跳过末尾 \(bytes) 字节。" : message
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("归档共 \(stats.count) 条 · #\(stats.first) – #\(stats.through)").fontWeight(.medium)
+                if stats.fileCount > 1 { Text("\(stats.fileCount) 卷").foregroundStyle(.secondary) }
                 Spacer()
                 if let reason = stats.end {
-                    Text(reason.title).foregroundStyle([.stopped, .duration].contains(reason) ? Color.secondary : .orange)
+                    Text(reason.title).foregroundStyle([.stopped, .duration, .joined].contains(reason) ? Color.secondary : .orange)
                 } else if let url = workspace.archiveURL {
                     Text("尚无结束标记").foregroundStyle(.secondary)
                     Button("重新读取", systemImage: "arrow.clockwise") { workspace.loadArchive(url, refresh: true) }
                 }
             }
+            if let volume = stats.volume {
+                Label("当前只打开了第 \(volume.index) 卷。在「归档中心」打开上层归档目录可跨卷回放。", systemImage: "info.circle")
+                    .font(.callout).foregroundStyle(.orange)
+            }
             if stats.end == nil {
-                Label("文件可能仍在写入或上次意外中断。已读取完整批次，跳过末尾 \(archive.unfinishedBytes) 字节。", systemImage: "info.circle")
+                Label(Self.unsealedNote(archive.unfinishedBytes), systemImage: "info.circle")
                     .font(.callout).foregroundStyle(.orange)
             }
             if let entry = workspace.snapshot?.trace.events.first, let last = workspace.snapshot?.trace.events.last {

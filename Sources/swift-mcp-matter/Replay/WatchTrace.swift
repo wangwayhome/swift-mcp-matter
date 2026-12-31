@@ -30,7 +30,7 @@ struct TraceChannel: Hashable, Identifiable, Sendable {
 }
 
 /// Portable data only. No labels supplied by users, controller IDs, or raw Matter payloads.
-struct TraceEntry: Codable, Sendable, Identifiable, Equatable {
+struct TraceEntry: Codable, Sendable, Identifiable, Hashable {
     let sequence: Int
     let timeMS: Int
     let kind: String

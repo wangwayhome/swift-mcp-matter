@@ -14,14 +14,22 @@ final class ArchiveRecording: ObservableObject {
     var active: Bool { task != nil }
 
     func chooseFile() -> URL? {
+        Self.chooseDestination(prefix: "matter", title: "保存订阅归档",
+            message: "将先保存当前保留的记录，再追加新变化。文件含实际时间和读数，请选择本机私有目录中的新文件。")
+    }
+
+    static func chooseDestination(prefix: String, title: String, message: String) -> URL? {
         let panel = NSSavePanel()
-        panel.title = "保存订阅归档"
-        panel.message = "将先保存当前保留的记录，再追加新变化。文件含实际时间和读数，请选择本机私有目录中的新文件。"
-        panel.nameFieldStringValue = "matter-\(Int(Date().timeIntervalSince1970)).matterlog"
+        panel.title = title
+        panel.message = message
         panel.canCreateDirectories = true
+        // The panel supplies the suffix for this dynamic type. A pre-suffixed
+        // name can otherwise become filename.matterlog.matterlog on disk.
         panel.allowedContentTypes = [.matterLog]
-        guard panel.runModal() == .OK else { return nil }
-        return panel.url
+        panel.isExtensionHidden = false
+        panel.nameFieldStringValue = "\(prefix)-\(Date().epochMS)"
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return url.pathExtension.isEmpty ? url.appendingPathExtension("matterlog") : url
     }
 
     func start(node: UInt64, title: String, to url: URL, seconds: Int,

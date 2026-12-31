@@ -111,13 +111,17 @@ final class ReplayWorkspace: ObservableObject {
         loadArchive(url)
     }
 
-    func loadArchive(_ url: URL, refresh: Bool = false) {
-        let expected = refresh ? archive?.stats.archive : nil
-        let previous = refresh ? archive?.stats.through : nil
+    func loadArchive(_ url: URL, refresh: Bool = false, expectedSeries: UUID? = nil) {
+        let expected = refresh ? archive?.stats.archive : expectedSeries
+        let previous = refresh ? archive : nil
         load({
             let file = try WatchArchive.load(url)
-            if let expected, expected != file.stats.archive || file.stats.through < (previous ?? 0) {
-                throw MatterError.invalidArgument("归档已更换或缩短，请重新打开文件")
+            guard expected == nil || expected == file.stats.archive else {
+                throw MatterError.invalidArgument("归档来源已更换，请重新打开文件或核对目录")
+            }
+            if let previous, previous.stats.startedMS != file.stats.startedMS ||
+                !file.events.starts(with: previous.events) {
+                throw MatterError.invalidArgument("归档已更改或缩短，请重新打开文件")
             }
             let first = max(file.stats.first, file.stats.through - WatchTrace.capacity + 1)
             return (file, try file.slice(first: first))

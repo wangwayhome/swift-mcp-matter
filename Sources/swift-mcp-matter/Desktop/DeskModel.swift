@@ -7,6 +7,7 @@ final class DeskModel: ObservableObject {
     let owner = UUID()
     let replay = ReplayWorkspace()
     let recording = ArchiveRecording()
+    let archives = ArchiveCenter()
     @Published var records: [DeviceRecord] = []
     @Published var devices: [UInt64: DeviceSnapshot] = [:]
     @Published var errors: [UInt64: String] = [:]
@@ -119,6 +120,7 @@ final class DeskModel: ObservableObject {
                 paused.remove(id)
                 if replay.snapshot?.node == id { replay.clear() }
                 if recording.node == id { await recording.stop() }
+                await archives.stop(id)
                 await controller.unwatch(id, owner: owner)
                 watchers[id] = nil
                 events[id] = nil
@@ -159,6 +161,7 @@ final class DeskModel: ObservableObject {
             if watchers[id] != nil {
                 paused.insert(id)
                 if recording.node == id { await recording.stop() }
+                await archives.stop(id)
                 await controller.unwatch(id, owner: owner)
                 watchers[id] = nil
                 events[id] = nil
@@ -176,6 +179,31 @@ final class DeskModel: ObservableObject {
         WatchOverview(records.compactMap { record in
             health(record.id).map { WatchOverview.Row(node: record.id, health: $0) }
         })
+    }
+
+    func startGroup(_ selection: Set<UInt64>, seconds: Int, size: Int) {
+        guard !archives.active, !selection.isEmpty else { return }
+        let panel = NSOpenPanel()
+        panel.title = "选择多设备归档的保存位置"
+        panel.message = "将新建一个私有子目录。归档含实际时间和读数，请选择本机非共享位置。"
+        panel.prompt = "开始归档"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let parent = panel.url else { return }
+        let inputs = records.enumerated().compactMap { offset, record -> ArchiveCenter.Input? in
+            guard selection.contains(record.id), !paused.contains(record.id), let watch = watchers[record.id] else { return nil }
+            return .init(node: record.id, sample: offset + 1, title: title(record)) { after, pin in
+                try watch.timeline(after: after, through: pin, limit: 512)
+            }
+        }
+        guard inputs.count == selection.count else {
+            alert = "所选设备的订阅已变化，请重新选择"
+            return
+        }
+        let root = parent.appendingPathComponent("Matter-\(Date().epochMS)", isDirectory: true)
+        do { try archives.start(inputs, at: root, seconds: seconds, size: size) }
+        catch { alert = error.localizedDescription }
     }
 
     func startRecording(_ id: UInt64, seconds: Int) {

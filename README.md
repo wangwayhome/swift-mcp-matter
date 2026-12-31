@@ -6,14 +6,14 @@
 
 ## 中文
 
-**Matter Desk 1.2.0** 包含一个 macOS 桌面应用和 36 个 MCP 工具。两者共用系统 `Matter.framework` 和本机独立的 Fabric，在局域网内管理设备。
+**Matter Desk 1.3.0** 包含一个 macOS 桌面应用和 36 个 MCP 工具。两者共用系统 `Matter.framework` 和本机独立的 Fabric，在局域网内管理设备。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
   <img src="docs/screenshots/overview.png" alt="Matter Desk 设备总览，按房间和 MCP 权限筛选设备，查看灯光、温湿度和控制器名额">
 </picture>
 
-*设备总览使用演示数据。* [查看灯光控制、订阅回放和验收中心截图 →](docs/screenshots.md)
+*设备总览使用演示数据。* [查看灯光控制、订阅回放、归档中心和验收中心截图 →](docs/screenshots.md)
 
 [桌面端快速上手](docs/quick-start.md) · [订阅统计与归档](docs/archives.md) · [订阅回放与 HA 历史对照](docs/replay.md) · [真机验收与边界](docs/hardware-verification.md)
 
@@ -25,7 +25,8 @@
 - 用二维码内容或手动配对码做 commissioning / Multi-Admin 配对
 - 按端点查看设备类型、集群、属性、命令、固件、网络和控制器名额
 - 显示温湿度、占用、门磁、电池、功率和电能等读数，支持实时订阅与曲线
-- 查看每台设备的累计、保留和已覆盖条数，回放最近 16,384 条。主动开启连续归档后，每份文件最多记录 262,144 条
+- 查看每台设备累计、保留和已覆盖的记录数，回放最近 16,384 条。用[归档中心](docs/archives.md)同时录制最多 16 台设备，自动分卷，在同一时间轴检查各台活动
+- 跨分卷回放同一次订阅，核对并合并有重叠的独立归档。每台每次最多保存 262,144 条或 64 MiB
 - 查看重启计数、运行时长回退和开关变化。将整份归档或回放片段与 HA 历史 CSV 逐项对照，导出离线交互报告
 - 控制开关、亮度、色温、色彩、窗帘、风机和温控器，为每台设备单独设置桌面与 MCP 权限
 - 多设备定时采样，记录连接恢复、响应耗时及状态变化，在升级前后对比能力，核对 HA 诊断缓存
@@ -62,6 +63,7 @@ python3 Scripts/verify.py
 python3 Scripts/verify.py --multi --controllers --profiles --report .build/check.json
 ~~~
 
+- 在「归档中心」选择设备、时长和每卷条数，再选择保存位置。要先保存内存里的数据，可选「仅当前」。打开目录后可导出多设备活动 HTML。详情见[归档说明](docs/archives.md)。
 - 进入「订阅回放」查看计数，选中设备后可开始连续归档。也可在桌面端运行期间执行 `.build/release/swift-mcp-matter --watch-summary`，按当前设备列表序号查看统计。归档含真实时间和读数，请留在本机。
 - `verify.py` 默认用 `--schema-only` 检查本机二进制的协议和工具定义。真机验收时，桌面与命令行版本需一致。`--live` 读取已配对设备并执行只读验收，`--multi` 还检查并发订阅隔离，`--controllers` 另查厂商授权统计，`--profiles` 将能力清单与独立的 Inspector 读数逐项对比。可选 `--stability-rounds 3 --interval-seconds 5` 进行额外三轮采样并保留本机记录。报告需使用新的路径。脚本不发送控制命令。
 - 点击「设备总览 → 控制器总览」可一次核对各台设备的授权、剩余名额和本机所在分组。支持筛选已满设备和导出匿名序号表。列表数量与设备报告不符时，保留未核实状态。
@@ -191,9 +193,9 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 
 ## English
 
-**Matter Desk 1.2.0** combines a native macOS app and 36 MCP tools. Both use Apple's `Matter.framework` and one local fabric to manage devices over the LAN. [Hardware verification](docs/hardware-verification.md) covers the tested devices and limitations.
+**Matter Desk 1.3.0** combines a native macOS app and 36 MCP tools. Both use Apple's `Matter.framework` and one local fabric to manage devices over the LAN. [Hardware verification](docs/hardware-verification.md) covers the tested devices and limitations.
 
-[View desktop screenshots](docs/screenshots.md) showing device status, light controls, subscription replay and stability tests with sample data.
+[View desktop screenshots](docs/screenshots.md) showing device status, light controls, subscription replay, multi-device recording and stability tests with sample data.
 
 [Build](#build) · [Codex](#connect-codex) · [Light control](#control-a-light-with-natural-language) · [Cursor](#use-with-cursor) · [Commissioning](#commission-lan-devices) · [Tools](#mcp-tools)
 
@@ -203,7 +205,8 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 - Commission devices with a QR payload or manual pairing code, including Multi-Admin sharing
 - Inspect types, endpoints, clusters, attributes, commands, firmware, network diagnostics and fabric capacity
 - Subscribe to temperature, humidity, occupancy, contact, battery, power and energy readings
-- Check per-device counts and replay the latest 16,384 records. Start a [local recording](docs/archives.md#command-line) to keep up to 262,144 records per file
+- Replay the latest 16,384 records per device. [Record up to 16 devices](docs/archives.md#command-line) with automatic file rotation and an offline activity timeline
+- Review a device across all its parts or join overlapping recordings of the same subscription after checking every duplicate. Each device can store up to 262,144 records or 64 MiB per run
 - Review reboot counters, uptime drops and switch changes. Compare a full recording or a snapshot with Home Assistant History CSV exports in [offline interactive reports](docs/replay.md#command-line)
 - Control lights, outlets, window coverings, fans and thermostats with separate per-device desktop and MCP permissions
 - Monitor reachability and latency across devices, compare hardware profiles and check cached HA data against fresh Matter reads
@@ -240,6 +243,7 @@ python3 Scripts/verify.py
 python3 Scripts/verify.py --multi --controllers --profiles --report .build/check.json
 ~~~
 
+- In 归档中心, select devices, a duration and a part size. Choose 仅当前 to save the current retained records once. Open the resulting directory to export an interactive activity report. See the [CLI examples](docs/archives.md#command-line).
 - Open 订阅回放 or run `.build/release/swift-mcp-matter --watch-summary` with the desktop running. Recordings include actual readings and timestamps. Keep them private.
 - The default check uses `--schema-only` to inspect this executable's protocol and schemas. Use matching desktop and CLI versions for live verification. `--live` checks paired devices, `--multi` tests concurrent sessions and `--controllers` checks fabric counts by vendor. Add `--profiles` to cross-check profile fields against fresh Inspector queries. Use `--stability-rounds 3 --interval-seconds 5` for three additional rounds with local history. Supply a new path for each report. These checks never send control commands.
 - Open 设备总览 → 控制器总览 to check controller vendors, capacity and the local controller across devices. Filter for full devices or export a numbered Markdown table without device names or identifiers. Inconsistent counts are marked as unverified.

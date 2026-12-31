@@ -14,6 +14,8 @@ struct WatchOverviewPanel: View {
                     Text("\(counts.rows.count) / \(model.records.count) 台").foregroundStyle(.secondary)
                     Spacer()
                     Text("每台保留最近 \(WatchTrace.capacity) 条").font(.callout).foregroundStyle(.secondary)
+                    Button("归档中心", systemImage: "archivebox") { model.selected = .archives }
+                        .help("多设备录制、打开归档目录或核对重叠文件")
                 }
                 HStack(spacing: 16) {
                     metric("累计记录", counts.total, .primary)

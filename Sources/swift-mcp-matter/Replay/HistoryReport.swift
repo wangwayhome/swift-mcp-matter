@@ -96,11 +96,16 @@ enum HistoryReport {
     }
 
     static func writeNew(_ text: String, to path: String) throws {
-        let fd = Darwin.open(path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0o600)
+        try writeNew(Data(text.utf8), to: path)
+    }
+
+    static func writeNew(_ data: Data, to path: String) throws {
+        let fd = Darwin.open(path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { throw MatterError.storage("需要新的可写文件名，不会覆盖已有报告") }
         let out = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         do {
-            try out.write(contentsOf: Data(text.utf8))
+            try out.write(contentsOf: data)
+            try out.synchronize()
             try out.close()
         } catch {
             try? out.close()

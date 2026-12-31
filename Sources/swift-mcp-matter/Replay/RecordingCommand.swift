@@ -52,30 +52,85 @@ enum RecordingCommand {
             let devices: [Device] = try await call(client, "list_devices")
             guard sample <= devices.count else { throw MatterError.invalidArgument("设备序号超出列表") }
             let node = Value.string(String(devices[sample - 1].node_id))
-            let watch: Watch = try await call(client, "watch_device", ["node_id": node])
-            let read: ArchiveRecorder.Source = { after, pin in
-                var fields: [String: Value] = ["node_id": node, "watch_id": .string(watch.watch_id),
-                                               "after": .int(after), "limit": 512]
-                if let pin { fields["through"] = .int(pin) }
-                let reply: Response = try await call(client, "get_watch_timeline", fields)
-                guard reply.watch_id == watch.watch_id else { throw MatterError.invalidArgument("订阅已更换") }
-                return reply.page
-            }
+            let read = try await source(client, node: node)
             Log.info("设备 \(sample) · 归档包含实际读数和时间 · 按 Ctrl-C 停止")
-            let recorder = Task {
+            let outcome = await interruptible {
                 try await ArchiveRecorder.run(to: url, seconds: seconds, read: read)
             }
-            let old = Darwin.signal(SIGINT, SIG_IGN)
-            let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
-            interrupt.setEventHandler { recorder.cancel() }
-            interrupt.resume()
-            defer {
-                interrupt.cancel()
-                Darwin.signal(SIGINT, old)
-            }
-            let outcome = await recorder.result
             _ = try? await client.callTool(name: "stop_watch", arguments: ["node_id": node])
             return try outcome.get()
         }
+    }
+
+    private static func source(_ client: Client, node: Value) async throws -> ArchiveRecorder.Source {
+        let watch: Watch = try await call(client, "watch_device", ["node_id": node])
+        return { after, pin in
+            var fields: [String: Value] = ["node_id": node, "watch_id": .string(watch.watch_id),
+                                           "after": .int(after), "limit": 512]
+            if let pin { fields["through"] = .int(pin) }
+            let reply: Response = try await call(client, "get_watch_timeline", fields)
+            guard reply.watch_id == watch.watch_id else { throw MatterError.invalidArgument("订阅已更换") }
+            return reply.page
+        }
+    }
+
+    private static func interruptible<T: Sendable>(_ action: @escaping @Sendable () async throws -> T) async -> Result<T, Error> {
+        let old = Darwin.signal(SIGINT, SIG_IGN)
+        let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+        let recorder = Task { try await action() }
+        interrupt.setEventHandler { recorder.cancel() }
+        interrupt.resume()
+        defer {
+            interrupt.cancel()
+            Darwin.signal(SIGINT, old)
+        }
+        return await recorder.result
+    }
+
+    static func group(_ args: [String]) async throws -> GroupSummary {
+        let usage = MatterError.invalidArgument("用法 --record-group 1,2,3 时长秒数 新目录 [每卷条数]")
+        guard (4...5).contains(args.count), let seconds = Int(args[2]), !args[3].isEmpty,
+              let size = args.count == 5 ? Int(args[4]) : ArchiveGroup.defaultSize else { throw usage }
+        let samples = try args[1].split(separator: ",", omittingEmptySubsequences: false).map { raw -> Int in
+            guard let sample = Int(raw) else { throw usage }
+            return sample
+        }
+        try ArchiveGroup.validate(samples, seconds: seconds, size: size)
+        let root = URL(fileURLWithPath: args[3], isDirectory: true)
+        guard !FileManager.default.fileExists(atPath: root.path) else {
+            throw MatterError.storage("请选择尚未使用的归档目录")
+        }
+        let group = try await LocalBridge.withDesktop { client in
+            let devices: [Device] = try await call(client, "list_devices")
+            guard samples.allSatisfy({ $0 <= devices.count }) else { throw MatterError.invalidArgument("设备序号超出列表") }
+            var readers = [Int: ArchiveRecorder.Source]()
+            for sample in samples {
+                let node = Value.string(String(devices[sample - 1].node_id))
+                readers[sample] = try await source(client, node: node)
+            }
+            let group = try ArchiveGroup.create(at: root, samples: samples, seconds: seconds, partSize: size)
+            Log.info("\(samples.count) 台设备 · 归档包含实际读数和时间 · 按 Ctrl-C 保存并停止")
+            let outcome = await interruptible { [readers] in
+                await withTaskGroup(of: Void.self) { tasks in
+                    for track in group.tracks {
+                        guard let read = readers[track.sample] else { continue }
+                        tasks.addTask {
+                            do { _ = try await group.record(track, read: read) }
+                            catch {
+                                let reason = (error as? MatterError)?.localizedDescription ?? "未能保存完整归档"
+                                Log.error("设备 \(track.sample) · \(reason)")
+                            }
+                        }
+                    }
+                }
+            }
+            for sample in samples {
+                let node = Value.string(String(devices[sample - 1].node_id))
+                _ = try? await client.callTool(name: "stop_watch", arguments: ["node_id": node])
+            }
+            try outcome.get()
+            return group
+        }
+        return try GroupSummary(group)
     }
 }

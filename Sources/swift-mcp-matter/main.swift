@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 
 enum AppVersion {
-    static let current = "1.2.0"
+    static let current = "1.3.0"
 }
 
 @main
@@ -28,8 +28,15 @@ enum SwiftMCPMatter {
                   swift-mcp-matter --watch-summary       临时加入桌面端各设备的订阅，按列表序号汇总计数
                   swift-mcp-matter --record-watch SAMPLE SECONDS OUT.matterlog
                                                         连接运行中的桌面端，保存第 N 台设备订阅 0–86400 秒
+                  swift-mcp-matter --record-group 1,2,3 SECONDS NEW_DIR [PART_SIZE]
+                                                        录制 1–16 台设备，0–259200 秒，每卷 512/4096/16384(默认)/65536 条
+                  swift-mcp-matter --group-summary DIR  核对多设备分卷、记录范围与结束原因
+                  swift-mcp-matter --group-report DIR OUT.html
+                                                        离线查看多设备活动时间轴
                   swift-mcp-matter --archive-summary FILE.matterlog
                                                         离线核对连续归档的范围、计数和结束原因
+                  swift-mcp-matter --archive-join NEW.matterlog INPUT1 INPUT2 [INPUT...]
+                                                        核对同一次订阅的 2–8 份重叠归档，确认同源后使用
                   swift-mcp-matter --archive-extract FILE.matterlog FIRST LIMIT OUT.json
                                                         按原始起始序号提取回放，最多 16384 条
                   swift-mcp-matter --activity-report INPUT OUT.html
@@ -44,7 +51,7 @@ enum SwiftMCPMatter {
                   swift-mcp-matter --help               显示帮助
 
                 控制器数据位于 ~/Library/Application Support/SwiftMCPMatter
-                离线分析不会启动控制器或访问网络。
+                整份归档也可以使用多设备归档内的 device-序号 子目录。离线分析不会启动控制器或访问网络。
                 """
             )
             return
@@ -63,6 +70,23 @@ enum SwiftMCPMatter {
                 print(try await RecordingCommand.summary())
             } catch {
                 Log.error((error as? MatterError)?.localizedDescription ?? "无法读取桌面订阅，请检查连接和版本")
+                Foundation.exit(1)
+            }
+            return
+        }
+        if args.first == "--record-group" || args.first == "--group-summary" {
+            do {
+                let summary: GroupSummary
+                if args.first == "--record-group" {
+                    summary = try await RecordingCommand.group(args)
+                } else {
+                    guard args.count == 2 else { throw MatterError.invalidArgument("用法 --group-summary 归档目录") }
+                    summary = try GroupSummary(ArchiveGroup.open(URL(fileURLWithPath: args[1], isDirectory: true)))
+                }
+                print(try MatterJSON.stringify(summary.json))
+                if !summary.complete { Foundation.exit(1) }
+            } catch {
+                Log.error((error as? MatterError)?.localizedDescription ?? "未能访问多设备归档，请检查目录或桌面连接")
                 Foundation.exit(1)
             }
             return

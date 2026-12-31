@@ -12,7 +12,7 @@
 
 **保存与分享**　退出应用或最后一个会话停止监听后，内存记录会释放。导出回放 JSON 后可用「打开回放」离线重看。回放、对照明细和 HA 单实体数据包含真实时间与读数。摘要有绝对时间，HTML 仅含相对时间、时间差、汇总和测量项，仍可能反映活动规律。分享前请检查。HTML 无外部依赖，打开后可选择窗口、定位最大绝对值、用方向键查看点，或打印当前测量项。
 
-**长期记录**　可打开[连续归档](archives.md)。曲线和事件列表按片段显示，HA 对照和活动报告使用读取时的全部完整批次，保留跨页的前后值和候选关系。翻页保留已完成的对照。对仍在写入的归档点「重新读取」后，需重新对照。要单独核对某一段，请导出该段的回放 JSON 再打开。分段计算会重置起始值，分段结果不能直接相加。
+**长期记录**　可打开[连续归档](archives.md)。在「归档中心」打开目录后，点一台设备的「回放」即可一次读取它的全部分卷。只打开其中一卷时，无法取得相邻卷中的基准值。曲线和事件列表按片段显示，HA 对照和活动报告使用读取时的全部完整批次，保留跨页的前后值和候选关系。翻页保留已完成的对照。对仍在写入的归档点「重新读取」后，需重新对照。要单独核对某一段，请导出该段的回放 JSON 再打开。分段计算会重置起始值，分段结果不能直接相加。
 
 ## 如何解释结果
 
@@ -44,7 +44,7 @@ python3 Scripts/capture_trace.py --sample 1 --seconds 60 trace.json
 
 The first command joins the desktop subscription if available. In standalone mode it starts a fresh subscription. `--seconds` adds 0–3,600 seconds of observation before capturing the retained timeline. Existing output files are protected. The other commands work offline. The comparison window defaults to ±2,000 ms and accepts 1–30,000 ms. HTML recomputes each of eight presets separately for up to six distinct mappings. Use a new output path.
 
-Both `--compare-ha-history` and `--history-report` also accept an entire `.matterlog` in place of `trace.json`. The CSV limit is 8 MiB and 100,000 rows across all entities. A source with a reversed clock can be inspected in an activity report but cannot be compared against HA.
+Both `--compare-ha-history` and `--history-report` also accept a complete `.matterlog` or a group recording's `device-1` directory in place of `trace.json`. The CSV limit is 8 MiB and 100,000 rows across all entities. A source with a reversed clock can be inspected in an activity report but cannot be compared against HA.
 
 ## MCP
 

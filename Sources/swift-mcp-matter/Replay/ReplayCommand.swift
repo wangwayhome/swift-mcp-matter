@@ -3,12 +3,22 @@ import Foundation
 /// All paths are read locally and only on the command line. MCP tools take data, never file paths.
 enum ReplayCommand {
     static let flags = ["--trace-summary", "--ha-history-reference", "--compare-ha-history", "--history-report",
-                        "--archive-summary", "--archive-extract", "--activity-report"]
+                        "--archive-summary", "--group-report", "--archive-join", "--archive-extract", "--activity-report"]
 
     static func run(_ args: [String]) throws -> String {
         let usage = MatterError.invalidArgument("回放参数无效，请运行 --help 查看用法")
         guard let command = args.first else { throw usage }
         switch command {
+        case "--group-report":
+            guard args.count == 3 else { throw usage }
+            let report = try GroupSummary(ArchiveGroup.open(URL(fileURLWithPath: args[1], isDirectory: true)))
+            try HistoryReport.writeNew(GroupReport.html(report), to: args[2])
+            return "已创建多设备离线活动报告。"
+        case "--archive-join":
+            guard (4...10).contains(args.count) else { throw usage }
+            let result = try ArchiveJoin(args.dropFirst(2).map { URL(fileURLWithPath: $0) })
+            try result.write(to: URL(fileURLWithPath: args[1]))
+            return try MatterJSON.stringify(result.summary)
         case "--archive-summary":
             guard args.count == 2 else { throw usage }
             return try MatterJSON.stringify(WatchArchive.load(URL(fileURLWithPath: args[1])).summary)
