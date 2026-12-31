@@ -2,6 +2,7 @@ import SwiftUI
 import Charts
 
 struct LabView: View {
+    @Environment(\.deskLanguage) private var ui
     @ObservedObject var model: DeskModel
     @ViewState private var rounds = 3
     @ViewState private var interval = 30
@@ -18,47 +19,47 @@ struct LabView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    Text("验收中心").font(.largeTitle.bold())
+                    Text(ui.lab).font(.largeTitle.bold())
                     Spacer()
-                    Button("对照 HA 诊断…", systemImage: "doc.text.magnifyingglass") { model.importDiagnostics() }
+                    Button(ui.compareHA, systemImage: "doc.text.magnifyingglass") { model.importDiagnostics(in: ui) }
                 }
                 if let warning = model.stability.warning {
-                    Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Label(ui.diagnostic(warning), systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
                 if let current, current.state == .running {
                     Panel {
                         HStack {
-                            Label("稳定性测试进行中", systemImage: "waveform.path.ecg").font(.headline).foregroundStyle(.tint)
+                            Label(ui.testing, systemImage: "waveform.path.ecg").font(.headline).foregroundStyle(.tint)
                             Spacer()
-                            Text("\(current.roundsDone) / \(current.plan.rounds) 轮").monospacedDigit()
-                            Button("停止…") { confirmStop = current.id }.disabled(model.labBusy)
+                            Text(ui.roundCount(current.roundsDone, current.plan.rounds)).monospacedDigit()
+                            Button(ui.stopTest) { confirmStop = current.id }.disabled(model.labBusy)
                         }
                         ProgressView(value: Double(current.count), total: Double(current.target))
-                        Text("\(current.plan.nodes.count) 台设备，每轮结束后等待 \(current.plan.interval) 秒。可切换页面或关闭窗口。退出应用将停止本次测试。")
+                        Text(ui.testProgress(current.plan.nodes.count, current.plan.interval))
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 } else if model.records.isEmpty {
-                    ContentUnavailableView("请先添加设备", systemImage: "sensor")
+                    ContentUnavailableView(ui.addFirst, systemImage: "sensor")
                 } else { configuration }
                 if let report = selected {
                     HStack {
-                        Picker("历史报告", selection: Binding(get: { report.id }, set: { chosen = $0 })) {
+                        Picker(ui.previousReports, selection: Binding(get: { report.id }, set: { chosen = $0 })) {
                             ForEach(tests) { test in
-                                Text("\(test.started.formatted(date: .numeric, time: .standard)) · \(test.plan.nodes.count) 台 · \(test.resultText)").tag(test.id)
+                                Text(ui.historyTitle(ui.date(test.started, date: .numeric), test.plan.nodes.count, ui.testResult(test))).tag(test.id)
                             }
                         }
                         Spacer()
-                        Menu("导出报告") {
+                        Menu(ui.exportReport) {
                             Button("Markdown…") { model.export(name: "matter-stability.md", text: report.markdown) }
                             Button("JSON…") {
                                 do { model.export(name: "matter-stability.json", text: try MatterJSON.stringify(report.json())) }
-                                catch { model.alert = error.localizedDescription }
+                                catch { model.alert = DeskMessage(error) }
                             }
                         }.fixedSize()
                     }
                     StabilitySummary(model: model, report: report).id(report.id)
                 }
-                Text("本机保留最近 \(StabilityHistory.capacity) 次测试，包括已停止的部分报告。导出使用序号，不包含设备名称、节点号或传感器原始值。")
+                Text(ui.historyLimit(StabilityHistory.capacity))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(24)
         }
@@ -68,33 +69,33 @@ struct LabView: View {
             else { selection.formIntersection(updated) }
         }
         .onChange(of: current?.id) { _, _ in chosen = nil }
-        .confirmationDialog("停止稳定性测试并保留已完成的采样？",
+        .confirmationDialog(ui.stopQuestion,
             isPresented: .init(get: { confirmStop != nil }, set: { if !$0 { confirmStop = nil } }),
             titleVisibility: .visible, presenting: confirmStop) { id in
-                Button("停止并保存") { model.stopLab(id) }
+                Button(ui.stopAndSave) { model.stopLab(id) }
             }
     }
 
     private var configuration: some View {
         Panel {
-            Label("只读稳定性测试", systemImage: "waveform.path.ecg").font(.headline)
+            Label(ui.stabilityTest, systemImage: "waveform.path.ecg").font(.headline)
             HStack(spacing: 12) {
-                Button("选择设备 · \(ids.count) 台", systemImage: "checklist") { choosing = true }
-                    .popover(isPresented: $choosing) { choices }
-                Picker("轮次", selection: $rounds) {
+                Button(ui.chooseDevices(ids.count), systemImage: "checklist") { choosing = true }
+                    .fixedSize().popover(isPresented: $choosing) { choices }
+                Picker(ui.rounds, selection: $rounds) {
                     ForEach([1, 3, 5, 10, 20, 40, 60, 120, 360], id: \.self) { Text("\($0)").tag($0) }
-                }.frame(width: 106)
-                Picker("间隔", selection: $interval) {
-                    ForEach([5, 10, 30, 60, 120, 300, 600], id: \.self) { Text("\($0) 秒").tag($0) }
-                }.frame(width: 126)
+                }.fixedSize()
+                Picker(ui.interval, selection: $interval) {
+                    ForEach([5, 10, 30, 60, 120, 300, 600], id: \.self) { Text(ui.seconds($0)).tag($0) }
+                }.fixedSize()
                 Spacer(minLength: 0)
-                Button("开始采样") { model.startLab(nodes: ids, rounds: rounds, interval: interval) }
+                Button(ui.startSampling) { model.startLab(nodes: ids, rounds: rounds, interval: interval) }
                     .buttonStyle(.borderedProminent).disabled(model.labBusy || ids.isEmpty || (rounds - 1) * interval > 86400)
             }
             if (rounds - 1) * interval > 86400 {
-                Text("等待时间超过 24 小时，请减少轮数或缩短间隔。").foregroundStyle(.orange)
+                Text(ui.waitingLimit).foregroundStyle(.orange)
             } else {
-                Text("共 \(ids.count * rounds) 次读取。每轮结束后计时间隔，检查连接、端点和属性，不会切换设备。")
+                Text(ui.planSummary(ids.count * rounds))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -103,53 +104,54 @@ struct LabView: View {
     private var choices: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("采样设备").font(.headline)
+                Text(ui.sampleDevices).font(.headline)
                 Spacer()
-                Button(model.records.count > 32 ? "前 32 台" : "全选") { selection = Set(model.records.prefix(32).map(\.id)) }
-                Button("清空") { selection = [] }
+                Button(model.records.count > 32 ? ui.first32 : ui.selectAll) { selection = Set(model.records.prefix(32).map(\.id)) }
+                Button(ui.clear) { selection = [] }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(model.records) { record in
-                        Toggle(model.title(record), isOn: Binding(get: { selection.contains(record.id) }, set: { checked in
+                        Toggle(model.title(record, in: ui), isOn: Binding(get: { selection.contains(record.id) }, set: { checked in
                             if checked { selection.insert(record.id) } else { selection.remove(record.id) }
                         })).disabled(!selection.contains(record.id) && selection.count >= 32)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.frame(height: min(280, CGFloat(model.records.count) * 30))
-            Button("完成") { choosing = false }.frame(maxWidth: .infinity, alignment: .trailing)
+            Button(ui.done) { choosing = false }.frame(maxWidth: .infinity, alignment: .trailing)
         }.padding(17).frame(width: 305)
     }
 }
 
 private struct StabilitySummary: View {
+    @Environment(\.deskLanguage) private var ui
     @ObservedObject var model: DeskModel
     let report: StabilityReport
     @ViewState private var selected = 0
 
     private func title(_ slot: Int) -> String {
         let node = report.plan.nodes[slot]
-        return model.records.first(where: { $0.id == node }).map(model.title) ?? "设备 \(slot + 1)"
+        return model.records.first(where: { $0.id == node }).map { model.title($0, in: ui) } ?? ui.deviceNumber(slot + 1)
     }
 
     var body: some View {
         Panel {
             HStack {
-                Text(report.resultText).font(.headline)
+                Text(ui.testResult(report)).font(.headline)
                 Spacer()
-                Text("\(report.good) 正常").foregroundStyle(.green)
-                Text("\(report.count - report.good) 异常").foregroundStyle(report.count == report.good ? Color.secondary : .orange)
-                Text("\(report.count) / \(report.target) 次").monospacedDigit()
+                Text(ui.normalCount(report.good)).foregroundStyle(.green)
+                Text(ui.issueCount(report.count - report.good)).foregroundStyle(report.count == report.good ? Color.secondary : .orange)
+                Text(ui.sampleCount(report.count, report.target)).monospacedDigit()
             }
             Grid(alignment: .trailing, horizontalSpacing: 14, verticalSpacing: 8) {
                 GridRow {
-                    Text("设备").frame(maxWidth: .infinity, alignment: .leading)
-                    Text("正常 / 已测")
-                    Text("恢复")
-                    Text("变化")
+                    Text(ui.device).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(ui.successRatio)
+                    Text(ui.recoveries)
+                    Text(ui.changes)
                     Text("P50")
                     Text("P95")
-                    Text("最大")
+                    Text(ui.peak)
                 }.foregroundStyle(.secondary).font(.callout)
                 ForEach(report.samples.indices, id: \.self) { slot in
                     let metrics = StabilityMetrics(report.samples[slot])
@@ -172,19 +174,19 @@ private struct StabilitySummary: View {
                     }.monospacedDigit()
                 }
             }
-            Text("耗时单位为毫秒，仅统计有响应的读取。变化为相邻正常采样中改变的属性数量。").font(.caption).foregroundStyle(.secondary)
+            Text(ui.latencyHelp).font(.caption).foregroundStyle(.secondary)
         }
         if report.samples.indices.contains(selected) {
             let points = report.samples[selected]
             Panel {
                 HStack {
-                    Label("读取耗时 · \(title(selected))", systemImage: "chart.xyaxis.line").font(.headline)
+                    Label(ui.latencyChart(title(selected)), systemImage: "chart.xyaxis.line").font(.headline)
                     Spacer()
-                    Text("选择上表设备切换曲线").font(.callout).foregroundStyle(.secondary)
+                    Text(ui.selectChartHint).font(.callout).foregroundStyle(.secondary)
                 }
                 if !points.isEmpty {
                     Chart(points) { sample in
-                        BarMark(x: .value("轮次", String(sample.round)), y: .value("耗时（毫秒）", sample.elapsedMS))
+                        BarMark(x: .value(ui.rounds, String(sample.round)), y: .value(ui.elapsedMS, sample.elapsedMS))
                             .foregroundStyle(sample.outcome == .ok ? Color.accentColor : Color.orange)
                             .cornerRadius(3)
                     }.chartXAxis {
@@ -195,11 +197,11 @@ private struct StabilitySummary: View {
                     }.frame(height: 132)
                     if points.contains(where: { $0.outcome != .ok }) {
                         ForEach(points.reversed().filter { $0.outcome != .ok }.prefix(8)) { sample in
-                            Text("第 \(sample.round) 轮 · \(sample.finished.formatted(date: .omitted, time: .standard)) · \(sample.outcome.text) · \(sample.elapsedMS) ms")
+                            Text(ui.sampleResult(sample.round, ui.date(sample.finished), ui.outcome(sample.outcome), sample.elapsedMS))
                                 .foregroundStyle(.orange).font(.callout)
                         }
                     }
-                } else { Text("尚无已完成的采样").foregroundStyle(.secondary) }
+                } else { Text(ui.noSamples).foregroundStyle(.secondary) }
             }
         }
     }

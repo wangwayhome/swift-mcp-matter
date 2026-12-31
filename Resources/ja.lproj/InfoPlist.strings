@@ -1,0 +1,2 @@
+"NSBluetoothAlwaysUsageDescription" = "Matter Desk は、まだネットワークに接続していない Matter デバイスとペアリングするために Bluetooth を使用します。";
+"NSLocalNetworkUsageDescription" = "Matter Desk は、Matter デバイスを検出して操作するためにローカルネットワークにアクセスします。";

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CapabilityPanel: View {
+    @Environment(\.deskLanguage) private var ui
     @ObservedObject var model: DeskModel
     let id: UInt64
     @ViewState private var query = ""
@@ -32,30 +33,30 @@ struct CapabilityPanel: View {
     var body: some View {
         Panel {
             HStack {
-                TextField("搜索集群、属性、命令或集群编号", text: $query)
+                TextField(ui.capabilityPrompt, text: $query)
                     .textFieldStyle(.roundedBorder)
-                Picker("端点", selection: $endpoint) {
-                    Text("全部端点").tag(nil as UInt16?)
+                Picker(ui.endpoint, selection: $endpoint) {
+                    Text(ui.allEndpoints).tag(nil as UInt16?)
                     ForEach(Set(items.map(\.endpoint)).sorted(), id: \.self) { ep in
-                        Text("端点 \(ep)").tag(Optional(ep))
+                        Text(ui.endpointNumber(ep)).tag(Optional(ep))
                     }
                 }.labelsHidden().fixedSize()
-                Button("重新读取") { Task { await reload() } }.disabled(loading)
+                Button(ui.reload) { Task { await reload() } }.disabled(loading)
             }
             if loading {
-                ProgressView("正在读取设备能力…").frame(maxWidth: .infinity)
+                ProgressView(ui.readingCapabilities).frame(maxWidth: .infinity)
             } else {
                 let results = filtered
-                Text("\(results.count) 个集群  ·  \(results.reduce(0) { $0 + ($1.attributes?.count ?? 0) }) 个属性  ·  \(results.reduce(0) { $0 + ($1.commands?.count ?? 0) }) 个接收命令")
+                Text(ui.capabilityCounts(results.count, results.reduce(0) { $0 + ($1.attributes?.count ?? 0) }, results.reduce(0) { $0 + ($1.commands?.count ?? 0) }))
                     .font(.headline)
-                Text("清单来自设备上报。属性可能只读，此处不发送命令。").foregroundStyle(.secondary)
-                if results.isEmpty { Text(items.isEmpty ? "未获取到能力清单" : "没有找到匹配项") }
+                Text(ui.capabilityHelp).foregroundStyle(.secondary)
+                if results.isEmpty { Text(items.isEmpty ? ui.noCapabilities : ui.noMatches) }
                 ForEach(results) { item in
                     Divider()
                     DisclosureGroup {
                         VStack(alignment: .leading, spacing: 9) {
                             HStack {
-                                if let revision = item.revision { Text("版本 \(revision)") }
+                                if let revision = item.revision { Text(ui.revision(revision)) }
                                 if let map = item.featureMap { Text(String(format: "FeatureMap  0x%08X", map)) }
                             }.foregroundStyle(.secondary)
                             members(item, commands: false)
@@ -76,15 +77,15 @@ struct CapabilityPanel: View {
 
     @ViewBuilder private func members(_ item: Capability, commands: Bool) -> some View {
         let list = commands ? item.commands : item.attributes
-        Text(commands ? "接收命令" : "属性").font(.headline)
+        Text(commands ? ui.commands : ui.attributes).font(.headline)
         if let list {
-            if list.isEmpty { Text("无").foregroundStyle(.secondary) }
+            if list.isEmpty { Text(ui.none).foregroundStyle(.secondary) }
             ForEach(list, id: \.self) { field in
                 HStack(alignment: .firstTextBaseline) {
                     Text(String(format: "0x%04X", field)).foregroundStyle(.secondary)
                     Text(MatterNames.field(field, in: item.cluster, command: commands))
                 }.font(.system(.callout, design: .monospaced))
             }
-        } else { Text("设备未返回清单").foregroundStyle(.secondary) }
+        } else { Text(ui.missingList).foregroundStyle(.secondary) }
     }
 }

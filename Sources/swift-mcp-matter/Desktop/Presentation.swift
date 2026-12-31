@@ -28,37 +28,37 @@ extension DeviceSnapshot {
         }
     }
 
-    var networkName: String {
+    func networkName(in ui: DeskLanguage) -> String {
         guard let root = endpoints.first(where: { $0.id == 0 }) else { return "Matter" }
         if root.readings["thread_channel"] != nil { return "Thread" }
         if root.readings["wifi_rssi_dbm"] != nil || root.readings["wifi_channel"] != nil { return "Wi-Fi" }
         if root.clusters.contains(0x35) && !root.clusters.contains(0x36) { return "Thread" }
         if root.clusters.contains(0x36) && !root.clusters.contains(0x35) { return "Wi-Fi" }
-        if root.clusters.contains(0x37) { return "以太网" }
+        if root.clusters.contains(0x37) { return ui.ethernet }
         return "Matter"
     }
 
-    var summary: String {
+    func summary(in ui: DeskLanguage) -> String {
         if let e = mainEndpoint, e.isLight, let on = e.readings["on"]?.flag {
-            var parts = [on ? "开启" : "关闭"]
+            var parts = [ui.powerState(on)]
             if let level = e.readings["level"]?.number { parts.append("\(Int((level / 2.54).rounded()))%") }
             if let temp = e.readings["color_temperature_mireds"]?.number { parts.append("\(Int((1_000_000 / temp).rounded())) K") }
             return parts.joined(separator: "  ·  ")
         }
         let states = statusEndpoints.compactMap { $0.readings["on"]?.flag }
         if states.count > 1 {
-            return statusEndpoints.compactMap { ep in ep.readings["on"]?.flag.map { "\(ep.id) 路\($0 ? "开" : "关")" } }.joined(separator: "  ·  ")
+            return statusEndpoints.compactMap { ep in ep.readings["on"]?.flag.map { ui.channelState(ep.id, ui.powerState($0)) } }.joined(separator: "  ·  ")
         }
-        if let on = states.first { return on ? "已开启" : "已关闭" }
+        if let on = states.first { return on ? ui.on : ui.off }
         let metrics = statusEndpoints.flatMap { e in
             e.specs.compactMap { s -> String? in
                 guard let reading = e.readings[s.key] else { return nil }
-                return reading.text + s.unit
+                return ui.readingValue(reading, spec: s)
             }
         }
         if !metrics.isEmpty { return metrics.prefix(2).joined(separator: "  ·  ") }
-        if mainEndpoint?.types.contains(14) == true { return "桥接中枢" }
-        return product ?? "已连接"
+        if mainEndpoint?.types.contains(14) == true { return ui.bridge }
+        return product ?? ui.connected
     }
 
     var full: Bool {
@@ -87,9 +87,10 @@ struct Panel<Content: View>: View {
 }
 
 struct StatusDot: View {
+    @Environment(\.deskLanguage) private var ui
     let online: Bool
     var body: some View {
         Circle().fill(online ? Color.green : Color.secondary).frame(width: 8, height: 8)
-            .accessibilityLabel(online ? "在线" : "未确认在线")
+            .accessibilityLabel(online ? ui.online : ui.unconfirmed)
     }
 }

@@ -4,18 +4,23 @@ import UniformTypeIdentifiers
 @MainActor
 final class ArchiveRecording: ObservableObject {
     @Published private(set) var node: UInt64?
-    @Published private(set) var title = ""
     @Published private(set) var output: URL?
     @Published private(set) var stats: ArchiveStats?
     @Published private(set) var stopping = false
-    @Published private(set) var problem: String?
+    @Published private(set) var problem: DeskMessage?
     @Published private(set) var deadline: Date?
+    private var recordedDevice: (node: UInt64, name: String?)?
     private var task: Task<Void, Never>?
     var active: Bool { task != nil }
 
-    func chooseFile() -> URL? {
-        Self.chooseDestination(prefix: "matter", title: "保存订阅归档",
-            message: "将先保存当前保留的记录，再追加新变化。文件含实际时间和读数，请选择本机私有目录中的新文件。")
+    func title(in ui: DeskLanguage) -> String {
+        guard let recordedDevice else { return "" }
+        return recordedDevice.name ?? ui.deviceFallback(recordedDevice.node)
+    }
+
+    func chooseFile(in ui: DeskLanguage) -> URL? {
+        Self.chooseDestination(prefix: "matter", title: ui.recordingDestination,
+            message: ui.recordingDestinationHelp)
     }
 
     static func chooseDestination(prefix: String, title: String, message: String) -> URL? {
@@ -32,11 +37,11 @@ final class ArchiveRecording: ObservableObject {
         return url.pathExtension.isEmpty ? url.appendingPathExtension("matterlog") : url
     }
 
-    func start(node: UInt64, title: String, to url: URL, seconds: Int,
+    func start(node: UInt64, title: String?, to url: URL, seconds: Int,
                read: @escaping ArchiveRecorder.Source) {
         guard !active else { return }
         self.node = node
-        self.title = title
+        recordedDevice = (node, title)
         output = url
         stats = nil
         stopping = false
@@ -49,7 +54,7 @@ final class ArchiveRecording: ObservableObject {
                 }
                 self?.stats = result
             } catch {
-                self?.problem = error.localizedDescription
+                self?.problem = DeskMessage(error)
             }
             self?.task = nil
             self?.node = nil
@@ -69,6 +74,7 @@ final class ArchiveRecording: ObservableObject {
 
     func dismiss() {
         guard !active else { return }
+        recordedDevice = nil
         output = nil
         stats = nil
         problem = nil

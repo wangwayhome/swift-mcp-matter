@@ -15,6 +15,13 @@ plutil -replace CFBundlePackageType -string APPL "$app/Contents/Info.plist"
 plutil -insert LSMinimumSystemVersion -string '15.4' "$app/Contents/Info.plist"
 plutil -insert CFBundleIconFile -string AppIcon "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
+# macOS chooses the language of permission prompts independently of the app UI.
+for lang in en zh-Hans ja; do
+    strings="Resources/$lang.lproj/InfoPlist.strings"
+    plutil -lint "$strings"
+    mkdir -p "$app/Contents/Resources/$lang.lproj"
+    install -m 644 "$strings" "$app/Contents/Resources/$lang.lproj/"
+done
 iconset=".build/$config/MatterDesk.iconset"
 swift Scripts/AppIcon.swift "$iconset"
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"

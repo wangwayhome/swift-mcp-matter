@@ -2,6 +2,7 @@ import SwiftUI
 import Charts
 
 struct ActivityPanel: View {
+    @Environment(\.deskLanguage) private var ui
     @ObservedObject var model: DeskModel
     let id: UInt64
     @ViewState private var includeInitial = false
@@ -13,24 +14,24 @@ struct ActivityPanel: View {
     var body: some View {
         Panel {
             HStack {
-                Label(model.live(id) ? "正在订阅" : "已暂停", systemImage: "waveform.path.ecg")
+                Label(model.live(id) ? ui.subscribed : ui.paused, systemImage: "waveform.path.ecg")
                     .font(.headline)
                 Spacer()
-                Toggle("显示初始值", isOn: $includeInitial)
-                Button("订阅回放") { model.freeze(id) }.disabled(!model.live(id))
-                Button(model.live(id) ? "停止订阅" : "开始订阅") {
+                Toggle(ui.showInitial, isOn: $includeInitial)
+                Button(ui.replay) { model.freeze(id) }.disabled(!model.live(id))
+                Button(model.live(id) ? ui.stopWatch : ui.startWatch) {
                     busy = true
                     Task { await model.toggleWatch(id); busy = false }
                 }.disabled(busy)
             }
-            Text("这里显示最近 \(EventBuffer.capacity) 条。要保留更早的记录，可在「订阅回放」中启动连续归档。暂停订阅会结束该设备的桌面归档。")
+            Text(ui.recentActivityHelp(EventBuffer.capacity))
                 .font(.callout).foregroundStyle(.secondary)
             if let device = model.devices[id] {
                 ForEach(device.statusEndpoints) { ep in
                     ForEach(ep.specs.filter { ["temperature_c", "humidity_percent", "power_w", "level"].contains($0.key) }, id: \.key) { spec in
                         let history = events.filter { $0.path == spec.path(ep.id) && $0.value?.number != nil }
                         if history.count >= 2 {
-                            Trend(history: history, title: "端点 \(ep.id) · \(spec.label)", unit: spec.unit)
+                            Trend(history: history, title: ui.endpointTitle(ep.id, ui.measurementLabel(spec)), unit: ui.unit(spec))
                         }
                     }
                 }
@@ -38,36 +39,36 @@ struct ActivityPanel: View {
         }
         Panel {
             HStack {
-                Text("最新动态").font(.headline)
+                Text(ui.recentActivity).font(.headline)
                 Spacer()
-                Text("\(changes.count) 条").foregroundStyle(.secondary)
+                Text(ui.entries(changes.count)).foregroundStyle(.secondary)
             }
             if changes.isEmpty {
-                Text(model.live(id) ? "等待设备上报变化…" : "开始订阅后可查看设备变化。").foregroundStyle(.secondary)
+                Text(model.live(id) ? ui.waitingForChanges : ui.subscribeHint).foregroundStyle(.secondary)
             }
             LazyVStack(spacing: 10) {
                 ForEach(changes.reversed()) { event in
                     Divider()
                     HStack(alignment: .firstTextBaseline) {
-                        Text(event.date.formatted(date: .omitted, time: .standard)).monospacedDigit()
+                        Text(ui.date(event.date)).monospacedDigit()
                             .foregroundStyle(.secondary)
                         if let path = event.path {
                             Text("EP \(path.endpoint)").foregroundStyle(.secondary)
                         }
                         if event.kind == "availability" {
-                            Text("连接状态")
+                            Text(ui.connectionStatus)
                             Spacer()
-                            Text(["reachable": "在线", "unreachable": "离线", "unknown": "未知"][event.detail ?? ""] ?? "未知")
+                            Text(["reachable": ui.online, "unreachable": ui.offline, "unknown": ui.unknown][event.detail ?? ""] ?? ui.unknown)
                         } else if event.kind == "event" {
                             Text(event.label)
                             Spacer()
-                            Text("事件 \(event.path?.attribute ?? 0)")
+                            Text(ui.eventNumber(event.path?.attribute ?? 0))
                         } else {
                             let spec = event.path.flatMap(MeasurementSpec.find)
-                            Text(spec?.label ?? event.label)
-                            if event.kind == "initial" { Text("初始").font(.caption).foregroundStyle(.secondary) }
+                            Text(spec.map(ui.measurementLabel) ?? event.label)
+                            if event.kind == "initial" { Text(ui.initial).font(.caption).foregroundStyle(.secondary) }
                             Spacer()
-                            Text(event.value.map { $0.text + (spec?.unit ?? "") } ?? "不可用")
+                            Text(event.value.map { ui.readingValue($0, spec: spec) } ?? ui.unavailable)
                                 .fontWeight(.medium).monospacedDigit()
                         }
                     }
@@ -78,6 +79,7 @@ struct ActivityPanel: View {
 }
 
 private struct Trend: View {
+    @Environment(\.deskLanguage) private var ui
     let history: [WatchEvent]
     let title: String
     let unit: String
@@ -95,11 +97,11 @@ private struct Trend: View {
             HStack {
                 Text(title).foregroundStyle(.secondary)
                 Spacer()
-                Text((history.last?.value?.text ?? "—") + unit).font(.headline).monospacedDigit()
+                Text((history.last?.value.map { ui.readingValue($0) } ?? "—") + unit).font(.headline).monospacedDigit()
             }
             Chart(history) { sample in
                 if let value = sample.value?.number {
-                    LineMark(x: .value("时间", sample.date), y: .value(title, value))
+                    LineMark(x: .value(ui.time, sample.date), y: .value(title, value))
                         .foregroundStyle(.teal).interpolationMethod(.linear)
                 }
             }

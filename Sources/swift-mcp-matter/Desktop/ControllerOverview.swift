@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Requested explicitly from the overview. No background enumeration of other administrators.
 struct ControllerOverview: View {
+    @Environment(\.deskLanguage) private var ui
     @ObservedObject var model: DeskModel
     @Environment(\.dismiss) private var dismiss
     @ViewState private var request = 0
@@ -44,24 +45,24 @@ struct ControllerOverview: View {
         let selection = key
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("控制器总览").font(.title.bold())
+                Text(ui.controllers).font(.title.bold())
                 Spacer()
                 if let finished {
-                    Text(finished.formatted(date: .omitted, time: .standard)).foregroundStyle(.secondary)
+                    Text(ui.date(finished)).foregroundStyle(.secondary)
                 } else { ProgressView().controlSize(.small) }
-                Button("重新核对", systemImage: "arrow.clockwise") { request += 1 }.disabled(finished == nil)
+                Button(ui.recheck, systemImage: "arrow.clockwise") { request += 1 }.disabled(finished == nil)
             }
-            Text("按厂商编号统计设备上的授权。一个平台可能占多个名额，同名 Test 也可能属于不同平台。")
+            Text(ui.controllerHelp)
                 .font(.callout).foregroundStyle(.secondary)
             HStack(spacing: 15) {
-                Label("已核实 \(verified.count) / \(model.records.count)", systemImage: "checkmark.circle")
-                Text("\(full) 台已满").foregroundStyle(full == 0 ? Color.secondary : .orange)
-                Text("\(verified.count - full) 台有空位").foregroundStyle(.secondary)
+                Label(ui.verifiedCount(verified.count, model.records.count), systemImage: "checkmark.circle")
+                Text(ui.fullCount(full)).foregroundStyle(full == 0 ? Color.secondary : .orange)
+                Text(ui.availableCount(verified.count - full)).foregroundStyle(.secondary)
                 if finished != nil && verified.count < model.records.count {
-                    Text("\(model.records.count - verified.count) 台未核实").foregroundStyle(.secondary)
+                    Text(ui.pendingCount(model.records.count - verified.count)).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Toggle("仅看已满", isOn: $onlyFull).toggleStyle(.checkbox).disabled(finished == nil || full == 0)
+                Toggle(ui.onlyFull, isOn: $onlyFull).toggleStyle(.checkbox).disabled(finished == nil || full == 0)
             }.monospacedDigit()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -76,13 +77,13 @@ struct ControllerOverview: View {
             }
             .background(.background, in: RoundedRectangle(cornerRadius: 12))
             HStack {
-                Button("导出全部摘要…") {
+                Button(ui.exportAll) {
                     guard let finished else { return }
                     model.export(name: "matter-controllers.md", text: ControllerInventory.markdown(rows, at: finished))
                 }.disabled(finished == nil || rows.isEmpty)
-                Text("按序号导出，省略设备名称、地址和标识。").font(.callout).foregroundStyle(.secondary)
+                Text(ui.controllerExportHelp).font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button(ui.done) { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(24)
@@ -95,17 +96,17 @@ struct ControllerOverview: View {
             Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 15)
             DeviceGlyph(device: model.devices[record.id], size: 36)
             VStack(alignment: .leading, spacing: 6) {
-                Text(model.title(record)).fontWeight(.semibold).lineLimit(1)
+                Text(model.title(record, in: ui)).fontWeight(.semibold).lineLimit(1)
                 if let entry {
-                    Text(entry.summary).font(.callout).foregroundStyle(.secondary)
+                    Text(ui.controllerSummary(entry)).font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if let problem = checked[record.nodeID]?.problem {
-                    Text("未核实 · \(problem)").font(.callout).foregroundStyle(.orange)
-                        .lineLimit(2).help(problem)
+                    Text(ui.notVerified(ui.diagnostic(problem))).font(.callout).foregroundStyle(.orange)
+                        .lineLimit(2).help(ui.diagnostic(problem))
                 } else if finished != nil {
-                    Text("未核实 · 未收到该设备的结果").font(.callout).foregroundStyle(.orange)
+                    Text(ui.noControllerResult).font(.callout).foregroundStyle(.orange)
                 } else {
-                    Text("正在核对…").font(.callout).foregroundStyle(.secondary)
+                    Text(ui.checking).font(.callout).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 4)
@@ -113,7 +114,7 @@ struct ControllerOverview: View {
                 VStack(alignment: .trailing, spacing: 5) {
                     HStack(spacing: 8) {
                         Text("\(entry.used) / \(entry.capacity)").monospacedDigit()
-                        Text(entry.free == 0 ? "已满" : "剩 \(entry.free)")
+                        Text(entry.free == 0 ? ui.full : ui.freeCount(entry.free))
                             .foregroundStyle(entry.free == 0 ? Color.orange : Color.secondary)
                     }
                     ProgressView(value: Double(entry.used), total: Double(entry.capacity))

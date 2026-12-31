@@ -7,11 +7,18 @@ final class ReplayWorkspace: ObservableObject {
     struct Snapshot: Identifiable {
         let id = UUID()
         let node: UInt64?
-        let title: String
+        let name: String?
+        let fromArchive: Bool
         let trace: WatchTrace
         let channels: [TraceChannel]
         let activity: TraceActivity
         let reversed: Bool
+
+        func title(in ui: DeskLanguage) -> String {
+            if let name { return name }
+            if let node { return ui.deviceFallback(node) }
+            return fromArchive ? ui.continuousRecording : ui.localFile
+        }
     }
 
     @Published private(set) var snapshot: Snapshot?
@@ -22,7 +29,7 @@ final class ReplayWorkspace: ObservableObject {
     @Published private(set) var comparison: HistoryComparison?
     @Published private(set) var selections: [HistoryReport.Selection] = []
     @Published private(set) var busy = false
-    @Published private(set) var problem: String?
+    @Published private(set) var problem: DeskMessage?
     @Published private(set) var plot: TracePlot?
     @Published private(set) var offsetPlot: TracePlot?
     @Published var entity = "" { didSet { if entity != oldValue { clearComparison() } } }
@@ -31,7 +38,7 @@ final class ReplayWorkspace: ObservableObject {
     private var generation = UUID()
     private var pending: Task<Void, Never>?
 
-    func set(_ trace: WatchTrace, node: UInt64?, title: String, archive: WatchArchive? = nil, source: URL? = nil) {
+    func set(_ trace: WatchTrace, node: UInt64?, title: String? = nil, archive: WatchArchive? = nil, source: URL? = nil) {
         let same = (node != nil && node == snapshot?.node) ||
             (archive != nil && archive?.stats.archive == self.archive?.stats.archive)
         resetTask()
@@ -45,7 +52,7 @@ final class ReplayWorkspace: ObservableObject {
             channels += archive.channels.filter { !visible.contains($0) }
         }
         let previous = channel
-        snapshot = Snapshot(node: node, title: title, trace: trace, channels: channels,
+        snapshot = Snapshot(node: node, name: title, fromArchive: archive != nil, trace: trace, channels: channels,
                             activity: TraceActivity(trace.events), reversed: trace.clockReversed)
         if !same {
             history = nil
@@ -99,15 +106,15 @@ final class ReplayWorkspace: ObservableObject {
         return panel.runModal() == .OK ? panel.url : nil
     }
 
-    func importTrace() {
-        guard let url = choose(.json, title: "打开 Matter Desk 订阅回放 JSON") else { return }
+    func importTrace(in ui: DeskLanguage) {
+        guard let url = choose(.json, title: ui.chooseReplayJSON) else { return }
         load({ try WatchTrace.load(url) }) { [weak self] trace in
-            self?.set(trace, node: nil, title: "本地文件")
+            self?.set(trace, node: nil)
         }
     }
 
-    func importArchive() {
-        guard let url = choose(.matterLog, title: "打开 Matter Desk 连续归档") else { return }
+    func importArchive(in ui: DeskLanguage) {
+        guard let url = choose(.matterLog, title: ui.chooseRecording) else { return }
         loadArchive(url)
     }
 
@@ -117,16 +124,16 @@ final class ReplayWorkspace: ObservableObject {
         load({
             let file = try WatchArchive.load(url)
             guard expected == nil || expected == file.stats.archive else {
-                throw MatterError.invalidArgument("归档来源已更换，请重新打开文件或核对目录")
+                throw DeskMessage { $0.changedSource }
             }
             if let previous, previous.stats.startedMS != file.stats.startedMS ||
                 !file.events.starts(with: previous.events) {
-                throw MatterError.invalidArgument("归档已更改或缩短，请重新打开文件")
+                throw DeskMessage { $0.changedArchive }
             }
             let first = max(file.stats.first, file.stats.through - WatchTrace.capacity + 1)
             return (file, try file.slice(first: first))
         }) { [weak self] result in
-            self?.set(result.1, node: nil, title: "连续归档", archive: result.0, source: url)
+            self?.set(result.1, node: nil, archive: result.0, source: url)
         }
     }
 
@@ -136,15 +143,15 @@ final class ReplayWorkspace: ObservableObject {
             let part = try archive.slice(first: first)
             // Page only the plot and the activity list. The HA comparison is
             // tied to the entire loaded archive and remains valid.
-            self.snapshot = Snapshot(node: nil, title: snapshot.title, trace: part, channels: snapshot.channels,
+            self.snapshot = Snapshot(node: nil, name: snapshot.name, fromArchive: true, trace: part, channels: snapshot.channels,
                                      activity: TraceActivity(part.events), reversed: part.clockReversed)
             plot = channel.map { TracePlot(trace: part, channel: $0) }
             problem = nil
-        } catch { problem = error.localizedDescription }
+        } catch { problem = DeskMessage(error) }
     }
 
-    func importHistory() {
-        guard let url = choose(.commaSeparatedText, title: "选择 HA 历史页下载的 CSV") else { return }
+    func importHistory(in ui: DeskLanguage) {
+        guard let url = choose(.commaSeparatedText, title: ui.chooseHistoryCSV) else { return }
         loadHistory(url)
     }
 
@@ -180,7 +187,7 @@ final class ReplayWorkspace: ObservableObject {
     func addSelection() {
         guard !busy, let pair = currentSelection else { return }
         guard !selections.contains(where: { $0.entity == pair.entity && $0.channel != pair.channel }) else {
-            problem = "此实体已用于另一测量项，请先移除原对应关系。"
+            problem = DeskMessage { $0.duplicateEntity }
             return
         }
         if let index = selections.firstIndex(where: { $0.channel == pair.channel }) {
@@ -188,7 +195,7 @@ final class ReplayWorkspace: ObservableObject {
         } else if selections.count < HistoryReport.maxTracks {
             selections.append(pair)
         } else {
-            problem = "联合报告最多保留 \(HistoryReport.maxTracks) 个测量项。"
+            problem = DeskMessage { $0.selectionLimit(HistoryReport.maxTracks) }
             return
         }
         problem = nil
@@ -236,7 +243,7 @@ final class ReplayWorkspace: ObservableObject {
             } catch {
                 guard id == generation else { return }
                 pending = nil
-                problem = error.localizedDescription
+                problem = DeskMessage(error)
                 busy = false
             }
         }

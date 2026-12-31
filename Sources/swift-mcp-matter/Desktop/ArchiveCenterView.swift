@@ -2,21 +2,23 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ArchiveCenterLabel: View {
+    @Environment(\.deskLanguage) private var ui
     @ObservedObject var archives: ArchiveCenter
     var body: some View {
         HStack {
-            Label("归档中心", systemImage: "archivebox")
+            Label(ui.archives, systemImage: "archivebox")
             if archives.active {
                 Spacer()
                 Label("\(archives.runningCount)", systemImage: "record.circle.fill")
                     .font(.caption).foregroundStyle(.tint)
-                    .accessibilityLabel("\(archives.runningCount) 台归档中")
+                    .accessibilityLabel(ui.recordingCount(archives.runningCount))
             }
         }
     }
 }
 
 struct ArchiveCenterView: View {
+    @Environment(\.deskLanguage) private var ui
     @ObservedObject var model: DeskModel
     @ObservedObject var center: ArchiveCenter
     @ObservedObject var workspace: ReplayWorkspace
@@ -25,14 +27,14 @@ struct ArchiveCenterView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    Text("归档中心").font(.largeTitle.bold())
+                    Text(ui.archives).font(.largeTitle.bold())
                     if center.busy { ProgressView().controlSize(.small) }
                     Spacer()
-                    Button("打开目录…", systemImage: "folder") { openDirectory() }
-                    Button("合并归档…", systemImage: "square.stack.3d.up") { chooseFiles() }
+                    Button(ui.openDirectory, systemImage: "folder") { openDirectory() }
+                    Button(ui.mergeArchives, systemImage: "square.stack.3d.up") { chooseFiles() }
                 }.disabled(center.busy)
                 if let failure = center.problem {
-                    Label(failure, systemImage: "exclamationmark.triangle.fill")
+                    Label(failure.render(ui), systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
                 if let join = center.join { preview(join) }
@@ -41,11 +43,11 @@ struct ArchiveCenterView: View {
                 else { GroupSetup(model: model) }
                 if center.summary == nil && center.join == nil {
                     VStack(alignment: .leading, spacing: 9) {
-                        Label("回放多设备归档", systemImage: "folder").font(.headline)
-                        Text("打开含 session.json 的目录，再点设备行的「回放」。会核对并读取该设备的所有分卷，保留跨卷的连接状态和测量基准。")
+                        Label(ui.groupReplay, systemImage: "folder").font(.headline)
+                        Text(ui.groupReplayHelp)
                         Divider().padding(.vertical, 3)
-                        Label("合并同一次订阅的重叠文件", systemImage: "square.stack.3d.up").font(.headline)
-                        Text("选取 2–8 份已封存的独立 .matterlog 文件。核对重叠部分后另存新文件。重启前后、序号缺失或只有相邻记录都无法合并。")
+                        Label(ui.mergeTitle, systemImage: "square.stack.3d.up").font(.headline)
+                        Text(ui.mergeHelp)
                     }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }.padding(24)
@@ -59,8 +61,8 @@ struct ArchiveCenterView: View {
 
     private func openDirectory() {
         let panel = NSOpenPanel()
-        panel.title = "打开多设备归档"
-        panel.message = "请选择含 session.json 的目录，将核对每台设备的分卷。"
+        panel.title = ui.openGroup
+        panel.message = ui.openGroupHelp
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         guard panel.runModal() == .OK, let folder = panel.url else { return }
@@ -69,11 +71,11 @@ struct ArchiveCenterView: View {
 
     private func chooseFiles() {
         let panel = NSOpenPanel()
-        panel.title = "核对重叠归档"
-        panel.message = "请仅选择你能确认来自同一设备、同一次订阅的文件。归档不含设备标识。"
+        panel.title = ui.checkOverlap
+        panel.message = ui.checkOverlapHelp
         panel.allowedContentTypes = [.matterLog]
         panel.allowsMultipleSelection = true
-        panel.prompt = "核对"
+        panel.prompt = ui.verify
         guard panel.runModal() == .OK else { return }
         center.compare(panel.urls)
     }
@@ -82,22 +84,22 @@ struct ArchiveCenterView: View {
         let stats = join.archive.stats
         return Panel {
             HStack {
-                Label("核对结果", systemImage: "checkmark.circle").font(.headline)
+                Label(ui.verificationResult, systemImage: "checkmark.circle").font(.headline)
                 Spacer()
-                Button("取消合并") { center.clearJoin() }
-                Button("确认同源并另存…") {
-                    guard let url = ArchiveRecording.chooseDestination(prefix: "joined", title: "保存合并后的归档",
-                        message: "合并结果含实际时间和读数，请在本机私有目录中另存新文件。") else { return }
+                Button(ui.cancelMerge) { center.clearJoin() }
+                Button(ui.saveMerge) {
+                    guard let url = ArchiveRecording.chooseDestination(prefix: "joined", title: ui.saveMergedTitle,
+                        message: ui.saveMergedHelp) else { return }
                     center.saveJoin(url) { replay($0) }
                 }.buttonStyle(.borderedProminent).disabled(workspace.busy)
             }
-            Text("\(join.inputs) 份文件 · 已核对 \(join.duplicates) 条重复记录 · 合并后 \(stats.count) 条")
+            Text(ui.mergeSummary(join.inputs, join.duplicates, stats.count))
                 .font(.title3.weight(.medium)).monospacedDigit()
-            Text("#\(stats.first) – #\(stats.through)  ·  更早缺少 \(stats.skipped) 条").monospacedDigit()
-            Text("时间、序号和重叠内容一致。请确认这些文件来自同一次订阅。合并会另存含实际读数的新文件，保留所有原件。")
+            Text(ui.missingRange(stats.first, stats.through, stats.skipped)).monospacedDigit()
+            Text(ui.mergeConfirmation)
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if stats.clockWarning {
-                Label("原始归档有时钟倒退，合并后仍无法对照 HA。", systemImage: "clock.badge.exclamationmark").foregroundStyle(.orange)
+                Label(ui.mergeClockWarning, systemImage: "clock.badge.exclamationmark").foregroundStyle(.orange)
             }
         }.disabled(center.busy)
     }
@@ -105,23 +107,23 @@ struct ArchiveCenterView: View {
     private func recording(_ group: ArchiveGroup) -> some View {
         Panel {
             HStack {
-                Label(center.active ? "多设备归档中" : "本次归档", systemImage: center.active ? "record.circle" : "archivebox")
+                Label(center.active ? ui.groupRecording : ui.currentGroup, systemImage: center.active ? "record.circle" : "archivebox")
                     .font(.headline).foregroundStyle(center.active ? Color.accentColor : .primary)
                 Spacer()
-                Button("核对目录") { center.inspect(group.root) }.disabled(center.busy)
+                Button(ui.checkFolder) { center.inspect(group.root) }.disabled(center.busy)
                 if center.active {
-                    Button("全部停止并保存") { Task { await center.stop() } }
+                    Button(ui.stopAll) { Task { await center.stop() } }
                         .disabled(!center.rows.contains { $0.running && !$0.stopping })
                 } else {
-                    Button("收起") { center.dismiss() }
+                    Button(ui.dismiss) { center.dismiss() }
                 }
             }
             HStack(spacing: 12) {
-                Text("已保存 \(center.records) 条").font(.title3.weight(.semibold))
-                Text("\(center.files) 卷").foregroundStyle(.secondary)
+                Text(ui.savedCount(center.records)).font(.title3.weight(.semibold))
+                Text(ui.parts(center.files)).foregroundStyle(.secondary)
                 Spacer()
                 if let date = center.deadline {
-                    Text("预计结束 \(date.formatted(date: .abbreviated, time: .shortened))").foregroundStyle(.secondary)
+                    Text(ui.estimatedEnd(ui.date(date, date: .abbreviated, time: .shortened))).foregroundStyle(.secondary)
                 }
             }.monospacedDigit()
             ForEach(center.rows) { row in
@@ -130,21 +132,21 @@ struct ArchiveCenterView: View {
                     HStack {
                         Image(systemName: row.running ? "waveform" : (row.problem == nil ? "archivebox" : "exclamationmark.triangle"))
                             .foregroundStyle(row.running ? Color.accentColor : .secondary).frame(width: 18)
-                        Text("\(row.sample). \(row.title)").fontWeight(.medium).lineLimit(1)
+                        Text("\(row.sample). \(row.title ?? ui.deviceFallback(row.node))").fontWeight(.medium).lineLimit(1)
                         Spacer()
-                        if let stats = row.stats { Text("\(stats.count) 条 · \(stats.fileCount) 卷").monospacedDigit() }
-                        Button("回放") { replay(row.folder, series: row.stats?.archive) }.disabled(row.stats == nil || workspace.busy)
-                            .accessibilityLabel("回放设备 \(row.sample)")
+                        if let stats = row.stats { Text(ui.fileCount(stats.count, stats.fileCount)).monospacedDigit() }
+                        Button(ui.play) { replay(row.folder, series: row.stats?.archive) }.disabled(row.stats == nil || workspace.busy)
+                            .accessibilityLabel(ui.playDevice(row.sample))
                         if row.running {
-                            Button(row.stopping ? "保存中…" : "停止") { Task { await center.stop(row.node) } }
-                                .disabled(row.stopping).accessibilityLabel("停止设备 \(row.sample) 归档")
+                            Button(row.stopping ? ui.saving : ui.stop) { Task { await center.stop(row.node) } }
+                                .disabled(row.stopping).accessibilityLabel(ui.stopDevice(row.sample))
                         }
                     }
                     if let message = row.problem {
-                        Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Label(message.render(ui), systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                     }
                     if let stats = row.stats { details(stats) }
-                    else if row.running { Text("等待读取记录…").font(.callout).foregroundStyle(.secondary) }
+                    else if row.running { Text(ui.waitingForEntries).font(.callout).foregroundStyle(.secondary) }
                 }
             }
             folderLink(group.root)
@@ -154,10 +156,10 @@ struct ArchiveCenterView: View {
     private func details(_ stats: ArchiveStats) -> some View {
         HStack(spacing: 10) {
             Text("#\(stats.first) – #\(stats.through)")
-            Text("值变化 \(stats.changes) 次")
-            if stats.skipped > 0 { Text("更早缺少 \(stats.skipped) 条").foregroundStyle(.orange) }
+            Text(ui.changeCount(stats.changes))
+            if stats.skipped > 0 { Text(ui.missingEntries(stats.skipped)).foregroundStyle(.orange) }
             if let end = stats.end {
-                Text(end.title).foregroundStyle([.duration, .stopped, .joined].contains(end) ? Color.secondary : .orange)
+                Text(ui.endReason(end)).foregroundStyle([.duration, .stopped, .joined].contains(end) ? Color.secondary : .orange)
             }
         }.font(.callout).monospacedDigit().foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
@@ -166,48 +168,48 @@ struct ArchiveCenterView: View {
         let group = summary.group
         return Panel {
             HStack {
-                Label("目录快照", systemImage: "folder").font(.headline)
+                Label(ui.folderSnapshot, systemImage: "folder").font(.headline)
                 Spacer()
-                Button("重新核对", systemImage: "arrow.clockwise") { center.inspect(group.root) }
-                Menu("导出", systemImage: "square.and.arrow.up") {
-                    Button("多设备活动 HTML…") {
+                Button(ui.recheck, systemImage: "arrow.clockwise") { center.inspect(group.root) }
+                Menu(ui.export, systemImage: "square.and.arrow.up") {
+                    Button(ui.exportGroupHTML) {
                         center.exportTimeline { model.export(name: "matter-group.html", text: $0) }
                     }
-                    Button("目录摘要 JSON…") {
+                    Button(ui.exportGroupJSON) {
                         do { model.export(name: "matter-group.json", text: try MatterJSON.stringify(summary.json)) }
-                        catch { model.alert = error.localizedDescription }
+                        catch { model.alert = DeskMessage(error) }
                     }
                 }.fixedSize()
-                Button("收起快照") { center.clearSummary() }
+                Button(ui.hideSnapshot) { center.clearSummary() }
             }.disabled(center.busy)
-            Text("已读取 \(summary.rows.filter { $0.stats != nil }.count) / \(summary.rows.count) 台 · 共 \(summary.records) 条")
+            Text(ui.groupCount(summary.rows.filter { $0.stats != nil }.count, summary.rows.count, summary.records))
                 .font(.title3.weight(.medium)).monospacedDigit()
             ForEach(summary.rows) { row in
                 Divider()
                 HStack {
-                    Text("设备 \(row.sample)").fontWeight(.medium)
+                    Text(ui.deviceNumber(row.sample)).fontWeight(.medium)
                     if let stats = row.stats {
-                        Text("\(stats.count) 条 · \(stats.fileCount) 卷 · 离线 \(stats.offlineEvents) 次").monospacedDigit()
+                        Text(ui.groupStats(stats.count, stats.fileCount, stats.offlineEvents)).monospacedDigit()
                         Spacer()
-                        Button("回放") {
+                        Button(ui.play) {
                             if let track = group.tracks.first(where: { $0.sample == row.sample }) {
                                 replay(group.directory(for: track), series: track.series)
                             }
-                        }.disabled(workspace.busy).accessibilityLabel("回放归档设备 \(row.sample)")
+                        }.disabled(workspace.busy).accessibilityLabel(ui.playArchivedDevice(row.sample))
                     }
                 }
                 if let stats = row.stats {
                     details(stats)
                     if stats.end == nil {
-                        Text(ArchiveNavigator.unsealedNote(row.unfinished ?? 0))
+                        Text(ui.unsealedNote(row.unfinished ?? 0))
                             .font(.callout).foregroundStyle(.orange)
                     }
                 }
                 if let problem = row.problem {
-                    Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Label(ui.diagnostic(problem), systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
             }
-            Text("序号来自录制当时的设备列表。这里只显示核对时的快照，回放时会重新读取文件。")
+            Text(ui.snapshotHelp)
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             folderLink(group.root)
         }
@@ -217,12 +219,13 @@ struct ArchiveCenterView: View {
         HStack {
             Image(systemName: "folder")
             Text(root.lastPathComponent).lineLimit(1).truncationMode(.middle)
-            Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([root]) }.buttonStyle(.link)
+            Button(ui.reveal) { NSWorkspace.shared.activateFileViewerSelecting([root]) }.buttonStyle(.link)
         }.font(.callout).foregroundStyle(.secondary)
     }
 }
 
 private struct GroupSetup: View {
+    @Environment(\.deskLanguage) private var ui
     @ObservedObject var model: DeskModel
     @ViewState private var chosen = Set<UInt64>()
     @ViewState private var seconds = 43_200
@@ -233,15 +236,15 @@ private struct GroupSetup: View {
     var body: some View {
         Panel {
             HStack {
-                Label("多设备连续归档", systemImage: "square.stack.3d.up").font(.headline)
+                Label(ui.groupSetup, systemImage: "square.stack.3d.up").font(.headline)
                 Spacer()
-                Text("已选 \(chosen.count) 台").foregroundStyle(.secondary).monospacedDigit()
-                Button(eligible.count > ArchiveGroup.maxDevices ? "前 16 台" : "全选") { chosen = all }
+                Text(ui.selectedDevices(chosen.count)).foregroundStyle(.secondary).monospacedDigit()
+                Button(eligible.count > ArchiveGroup.maxDevices ? ui.first16 : ui.selectAll) { chosen = all }
                     .disabled(all.isEmpty || chosen == all)
-                Button("清空") { chosen = [] }.disabled(chosen.isEmpty)
+                Button(ui.clear) { chosen = [] }.disabled(chosen.isEmpty)
             }
             if model.records.isEmpty {
-                Text("当前没有设备。可打开本机归档目录或核对已有文件。").foregroundStyle(.secondary)
+                Text(ui.emptyGroup).foregroundStyle(.secondary)
             } else {
                 TimelineView(.periodic(from: .now, by: 2)) { _ in
                     let health = chosen.compactMap(model.health)
@@ -249,10 +252,10 @@ private struct GroupSetup: View {
                     let volumes = health.reduce(0) { $0 + ($1.retained + size - 1) / size }
                     VStack(alignment: .leading, spacing: 9) {
                         HStack {
-                            Text("当前可保存 \(count) 条").font(.title3.weight(.semibold)).foregroundStyle(.tint)
-                            Text("·  预计 \(volumes) 卷").foregroundStyle(.secondary)
+                            Text(ui.availableEntries(count)).font(.title3.weight(.semibold)).foregroundStyle(.tint)
+                            Text(ui.estimatedFiles(volumes)).foregroundStyle(.secondary)
                             Spacer()
-                            Text("已选设备的首轮记录").font(.callout).foregroundStyle(.secondary)
+                            Text(ui.initialArchive).font(.callout).foregroundStyle(.secondary)
                         }.monospacedDigit()
                         Divider()
                         ForEach(model.records) { record in
@@ -263,7 +266,7 @@ private struct GroupSetup: View {
                                 })) {
                                     HStack(spacing: 8) {
                                         DeviceGlyph(device: model.devices[record.id], size: 25)
-                                        Text(model.title(record)).lineLimit(1)
+                                        Text(model.title(record, in: ui)).lineLimit(1)
                                         if let room = record.room, !room.isEmpty {
                                             Text(room).lineLimit(1).foregroundStyle(.secondary).font(.callout)
                                         }
@@ -271,38 +274,38 @@ private struct GroupSetup: View {
                                 }.disabled(item == nil || (chosen.count >= ArchiveGroup.maxDevices && !chosen.contains(record.id)))
                                 Spacer()
                                 if let item {
-                                    if item.evicted > 0 { Text("已覆盖 \(item.evicted) 条").foregroundStyle(.orange) }
-                                    Text("\(item.retained) 条").frame(minWidth: 76, alignment: .trailing)
-                                    Text("\((item.retained + size - 1) / size) 卷").frame(minWidth: 48, alignment: .trailing)
+                                    if item.evicted > 0 { Text(ui.overwrittenEntries(item.evicted)).foregroundStyle(.orange) }
+                                    Text(ui.entries(item.retained)).frame(minWidth: 76, alignment: .trailing)
+                                    Text(ui.parts((item.retained + size - 1) / size)).frame(minWidth: 48, alignment: .trailing)
                                         .font(.callout).foregroundStyle(.secondary)
-                                } else { Text("未订阅") }
+                                } else { Text(ui.unsubscribed) }
                             }.monospacedDigit()
                         }
                     }
                 }
                 Divider()
                 HStack(spacing: 14) {
-                    Picker("时长", selection: $seconds) {
-                        Text("仅当前").tag(0)
-                        Text("5 分钟").tag(300)
-                        Text("1 小时").tag(3600)
-                        Text("6 小时").tag(21_600)
-                        Text("12 小时").tag(43_200)
-                        Text("24 小时").tag(86_400)
-                        Text("48 小时").tag(172_800)
-                        Text("72 小时").tag(259_200)
+                    Picker(ui.duration, selection: $seconds) {
+                        Text(ui.snapshotOnly).tag(0)
+                        Text(ui.fiveMinutes).tag(300)
+                        Text(ui.oneHour).tag(3600)
+                        Text(ui.sixHours).tag(21_600)
+                        Text(ui.twelveHours).tag(43_200)
+                        Text(ui.day).tag(86_400)
+                        Text(ui.twoDays).tag(172_800)
+                        Text(ui.threeDays).tag(259_200)
                     }.fixedSize()
-                    Picker("每卷", selection: $size) {
-                        ForEach(ArchiveGroup.sizes, id: \.self) { Text("\($0) 条").tag($0) }
+                    Picker(ui.perPart, selection: $size) {
+                        ForEach(ArchiveGroup.sizes, id: \.self) { Text(ui.entries($0)).tag($0) }
                     }.fixedSize()
                     Spacer(minLength: 0)
-                    Button("选择保存位置…") { model.startGroup(chosen, seconds: seconds, size: size) }
+                    Button(ui.chooseLocation) { model.startGroup(chosen, seconds: seconds, size: size, in: ui) }
                         .buttonStyle(.borderedProminent).disabled(chosen.isEmpty)
                 }
-                Text(seconds == 0 ? "每台设备只保存当前保留的记录，完成后立即封存。" :
-                    "先保存现有记录，再每 15 秒追加。每台最多 262,144 条或 64 MiB。可单独停止。退出应用会结束归档，重启后不会自动续录。")
+                Text(seconds == 0 ? ui.oneBatchHelp :
+                    ui.continuousGroupHelp)
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Label("文件含实际时间和读数，请选择本机私有目录。已覆盖的记录无法从内存补回。", systemImage: "lock")
+                Label(ui.archivePrivacy, systemImage: "lock")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }.onAppear { chosen = all }

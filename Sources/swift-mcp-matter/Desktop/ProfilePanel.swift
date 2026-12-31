@@ -2,12 +2,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ProfilePanel: View {
+    @Environment(\.deskLanguage) private var ui
     @ObservedObject var model: DeskModel
     let node: UInt64
     @ViewState private var selected: UUID?
     @ViewState private var comparison: ProfileDiff?
-    @ViewState private var source = ""
-    @ViewState private var message: String?
+    @ViewState private var imported = false
+    @ViewState private var message: DeskMessage?
     @ViewState private var busy = false
     @ViewState private var removing: ProfileBaseline?
 
@@ -21,7 +22,7 @@ struct ProfilePanel: View {
         Task { @MainActor in
             defer { busy = false }
             do { try await operation() }
-            catch { message = error.localizedDescription }
+            catch { message = DeskMessage(error) }
         }
     }
 
@@ -38,18 +39,18 @@ struct ProfilePanel: View {
         model.export(name: "matter-profile.json", text: try profile.text)
     }
 
-    private func compare(_ before: CapabilityProfile, origin: String) {
+    private func compare(_ before: CapabilityProfile) {
         comparison = nil
         perform {
             let now = try await model.controller.captureProfile(node)
-            source = origin
+            imported = false
             comparison = try ProfileDiff(before, now)
         }
     }
 
     private func importProfile() {
         let panel = NSOpenPanel()
-        panel.title = "选取同型号设备的能力清单"
+        panel.title = ui.chooseProfile
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -57,7 +58,7 @@ struct ProfilePanel: View {
         perform {
             let before = try await Task.detached { try CapabilityProfile.load(url) }.value
             let now = try await model.controller.captureProfile(node)
-            source = "导入清单"
+            imported = true
             comparison = try ProfileDiff(before, now)
         }
     }
@@ -65,46 +66,46 @@ struct ProfilePanel: View {
     var body: some View {
         Panel {
             HStack {
-                Label("设备能力基线", systemImage: "square.stack.3d.up").font(.headline)
+                Label(ui.baselineTitle, systemImage: "square.stack.3d.up").font(.headline)
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
-                Text("\(records.count) / \(BaselineLibrary.capacity) 份").foregroundStyle(.secondary)
+                Text(ui.baselineCount(records.count, BaselineLibrary.capacity)).foregroundStyle(.secondary)
             }
-            Text("升级前保存一次，升级后与实机对比。也可以导入同型号清单。只读取设备能力，不安装固件。")
+            Text(ui.baselineHelp)
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if let warning = model.baselines.warning { Text(warning).foregroundStyle(.orange) }
-            if let message { Text(message).foregroundStyle(.orange).textSelection(.enabled) }
+            if let warning = model.baselines.warning { Text(ui.diagnostic(warning)).foregroundStyle(.orange) }
+            if let message { Text(message.render(ui)).foregroundStyle(.orange).textSelection(.enabled) }
             HStack {
-                Button("保存当前基线", action: save).buttonStyle(.borderedProminent)
+                Button(ui.saveBaseline, action: save).buttonStyle(.borderedProminent)
                     .disabled(records.count >= BaselineLibrary.capacity || model.baselines.warning != nil)
-                Button("导入并对比…", action: importProfile)
-                Button("导出当前清单…") {
+                Button(ui.importProfile, action: importProfile)
+                Button(ui.exportProfile) {
                     perform { try export(try await model.controller.captureProfile(node)) }
                 }
             }
             if let item {
                 Divider()
-                Picker("已存基线", selection: Binding(get: { item.id }, set: { selected = $0; comparison = nil })) {
+                Picker(ui.savedBaselines, selection: Binding(get: { item.id }, set: { selected = $0; comparison = nil })) {
                     ForEach(records) { entry in
-                        Text("\(entry.profile.captured.formatted(date: .abbreviated, time: .standard)) · 固件 \(entry.profile.firmware ?? "未知")")
+                        Text(ui.baselineDate(ui.date(entry.profile.captured, date: .abbreviated), entry.profile.firmware ?? ui.unknown))
                             .tag(entry.id)
                     }
                 }
                 let p = item.profile
-                Text("\(p.endpoints.count) 个端点  ·  \(p.clusters.count) 个集群  ·  \(p.attributeCount) 个属性  ·  \(p.commandCount) 个命令")
+                Text(ui.profileCounts(p.endpoints.count, p.clusters.count, p.attributeCount, p.commandCount))
                     .font(.callout).foregroundStyle(.secondary)
                 HStack {
-                    Button("与当前设备对比") { compare(item.profile, origin: "本机基线") }
-                    Button("导出这份基线…") { perform { try export(item.profile) } }
+                    Button(ui.compareDevice) { compare(item.profile) }
+                    Button(ui.exportBaseline) { perform { try export(item.profile) } }
                     Spacer()
-                    Button("移除…", role: .destructive) { removing = item }
+                    Button(ui.remove, role: .destructive) { removing = item }
                 }
             }
         }
         .disabled(busy)
-        .confirmationDialog("移除选中的本机基线？", isPresented: .init(get: { removing != nil },
+        .confirmationDialog(ui.removeQuestion, isPresented: .init(get: { removing != nil },
                 set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { item in
-            Button("移除本机基线", role: .destructive) {
+            Button(ui.removeBaseline, role: .destructive) {
                 perform {
                     try await model.controller.removeBaseline(item.id, node: node)
                     await model.refreshBaselines()
@@ -112,34 +113,34 @@ struct ProfilePanel: View {
                     comparison = nil
                 }
             }
-        } message: { _ in Text("不会修改设备或配对关系。需要保留时，请先导出这份清单。") }
+        } message: { _ in Text(ui.removeHelp) }
 
         if let comparison {
             Panel {
                 HStack {
-                    Label(comparison.summary, systemImage: comparison.changes.isEmpty ? "checkmark.circle.fill" : "list.bullet.rectangle")
+                    Label(ui.profileSummary(comparison), systemImage: comparison.changes.isEmpty ? "checkmark.circle.fill" : "list.bullet.rectangle")
                         .font(.headline).foregroundStyle(comparison.changes.isEmpty ? Color.green : .primary)
                     Spacer()
-                    Menu("导出对比") {
+                    Menu(ui.exportComparison) {
                         Button("Markdown…") { model.export(name: "matter-diff.md", text: comparison.markdown) }
                         Button("JSON…") {
                             do { model.export(name: "matter-diff.json", text: try MatterJSON.stringify(comparison.json)) }
-                            catch { model.alert = error.localizedDescription }
+                            catch { model.alert = DeskMessage(error) }
                         }
                     }.fixedSize()
                 }
-                Text("\(source)  \(comparison.from.formatted(date: .abbreviated, time: .standard))  →  \(comparison.to.formatted(date: .abbreviated, time: .standard))")
+                Text("\(imported ? ui.importedProfile : ui.localBaseline)  \(ui.date(comparison.from, date: .abbreviated))  →  \(ui.date(comparison.to, date: .abbreviated))")
                     .font(.callout).foregroundStyle(.secondary)
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(comparison.changes) { entry in
                         Divider()
                         HStack {
-                            Text(entry.kind.text).fontWeight(.medium)
+                            Text(ui.changeName(entry.kind)).fontWeight(.medium)
                                 .foregroundStyle(entry.kind == .added ? Color.green : entry.kind == .removed ? Color.red : .orange)
-                            Text(entry.path).foregroundStyle(.secondary)
-                            Text(entry.subject)
+                            Text(ui.profileField(entry.path)).foregroundStyle(.secondary)
+                            Text(ui.profileField(entry.subject))
                             Spacer()
-                            Text("\(entry.before ?? "—") → \(entry.after ?? "—")").monospacedDigit()
+                            Text("\(ui.profileValue(entry.before, for: entry)) → \(ui.profileValue(entry.after, for: entry))").monospacedDigit()
                         }.font(.callout).textSelection(.enabled)
                     }
                 }

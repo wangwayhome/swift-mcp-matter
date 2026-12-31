@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ReplayHistoryPanel: View {
+    @Environment(\.deskLanguage) private var ui
     @ObservedObject var workspace: ReplayWorkspace
     let channel: TraceChannel
     @ViewState private var differences = false
@@ -8,39 +9,39 @@ struct ReplayHistoryPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let archive = workspace.archive {
-                Label("对照使用归档中全部 \(archive.stats.count) 条记录。翻页只改变曲线和事件列表。", systemImage: "archivebox")
+                Label(ui.compareWholeArchive(archive.stats.count), systemImage: "archivebox")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 12) {
-                Button(workspace.history == nil ? "导入 HA 历史 CSV…" : "更换 CSV…", systemImage: "doc.badge.plus") {
-                    workspace.importHistory()
+                Button(workspace.history == nil ? ui.importHistory : ui.replaceCSV, systemImage: "doc.badge.plus") {
+                    workspace.importHistory(in: ui)
                 }
                 if let history = workspace.history {
-                    Picker("HA 实体", selection: $workspace.entity) {
-                        Text("选择对应实体").tag("")
+                    Picker(ui.haEntity, selection: $workspace.entity) {
+                        Text(ui.chooseEntity).tag("")
                         ForEach(history.entities, id: \.self) { name in Text(name).tag(name) }
                     }.lineLimit(1)
                 } else {
-                    Text("在 HA「历史」中选择实体，再从菜单下载数据。")
+                    Text(ui.downloadHistory)
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }.disabled(workspace.busy)
             if let history = workspace.history {
                 HStack {
-                    Picker("匹配窗口", selection: $workspace.window) {
+                    Picker(ui.window, selection: $workspace.window) {
                         ForEach(HistoryReport.windows, id: \.self) {
                             Text("± \($0) ms").tag($0)
                         }
                     }.fixedSize()
                     if !workspace.entity.isEmpty {
-                        Text("\(history.count(workspace.entity)) 行").foregroundStyle(.secondary)
+                        Text(ui.rows(history.count(workspace.entity))).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("对照变化") { differences = false; workspace.compare() }
+                    Button(ui.compareChanges) { differences = false; workspace.compare() }
                         .buttonStyle(.borderedProminent).disabled(workspace.entity.isEmpty || workspace.busy)
                 }.disabled(workspace.busy)
-                let unit = channel.isFlag ? "on / off" : (channel.unit.isEmpty ? "Matter 原始数值" : channel.unit.trimmingCharacters(in: .whitespaces))
-                Text("请确认实物与单位相同（\(unit)）。两边的变化前后值需一致，且在窗口内互相唯一。")
+                let unit = channel.isFlag ? "on / off" : (channel.unit.isEmpty ? ui.rawValueLabel : ui.channelUnit(channel).trimmingCharacters(in: .whitespaces))
+                Text(ui.matchHelp(unit))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if workspace.comparison != nil || !workspace.selections.isEmpty {
                     reportChoices.disabled(workspace.busy)
@@ -48,23 +49,23 @@ struct ReplayHistoryPanel: View {
             }
             if let report = workspace.comparison, let plot = workspace.offsetPlot {
                 Divider()
-                Text("共同区间  \(ReplayClock.full(report.start)) – \(ReplayClock.full(report.end))")
+                Text(ui.commonRange(ui.timestamp(report.start), ui.timestamp(report.end)))
                     .font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 if report.coverage.outside > 0 {
-                    Label(report.coverage.note, systemImage: "info.circle")
+                    Label(ui.coverageNote(report.coverage), systemImage: "info.circle")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 16) {
-                    metric("唯一匹配", String(report.matched))
-                    metric("未匹配 · 本机 / HA", "\(report.unmatchedMatter) / \(report.unmatchedHA)")
-                    metric("时间差中位数", report.signedMedian.map { "\($0.formatted()) ms" } ?? "—")
-                    metric("绝对值 P95", report.p95Absolute.map { "\($0.formatted()) ms" } ?? "—")
+                    metric(ui.matched, String(report.matched))
+                    metric(ui.unmatched, "\(report.unmatchedMatter) / \(report.unmatchedHA)")
+                    metric(ui.medianOffset, report.signedMedian.map { "\($0.formatted(.number.locale(ui.locale))) ms" } ?? "—")
+                    metric(ui.absoluteP95, report.p95Absolute.map { "\($0.formatted(.number.locale(ui.locale))) ms" } ?? "—")
                 }
                 if report.unmatchedMatter + report.unmatchedHA > 0 {
-                    Label("未匹配按两端分别计数。同一次变化超过窗口时，两端可能各留一条记录。", systemImage: "info.circle")
+                    Label(ui.unmatchedHelp, systemImage: "info.circle")
                         .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
-                Text(HistoryComparison.note).font(.callout).foregroundStyle(.secondary)
+                Text(ui.historyNote).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 TraceChart(plot: plot, channel: channel)
                     .id("\(report.start)/\(report.end)/\(report.window)/\(channel.id)")
@@ -79,19 +80,19 @@ struct ReplayHistoryPanel: View {
             if let pair = workspace.currentSelection {
                 let added = workspace.selections.contains(pair)
                 let replacing = workspace.selections.contains { $0.channel == channel }
-                Button(added ? "已加入联合报告" : (replacing ? "更新此项" : "加入联合报告"),
+                Button(added ? ui.addedToReport : (replacing ? ui.replaceSelection : ui.addToReport),
                        systemImage: added ? "checkmark" : "plus") {
                     workspace.addSelection()
                 }.disabled(added)
             }
             if !workspace.selections.isEmpty {
-                Menu("已选 \(workspace.selections.count) 项") {
+                Menu(ui.selectedCount(workspace.selections.count)) {
                     ForEach(workspace.selections, id: \.channel) { item in
-                        Button("移除 \(item.channel.label)  ·  \(item.entity)") { workspace.removeSelection(item) }
+                        Button(ui.removeSelection(ui.channelLabel(item.channel), item.entity)) { workspace.removeSelection(item) }
                     }
                 }.fixedSize()
             }
-            Text(workspace.selections.isEmpty ? "可合并多个测量项。" : "从右上角「导出」生成联合报告。")
+            Text(workspace.selections.isEmpty ? ui.combineHint : ui.exportCombinedHint)
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -107,13 +108,13 @@ struct ReplayHistoryPanel: View {
         let rows = differences ? result.rows.filter { $0.status != .matched } : result.rows
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("变化明细 · \(rows.count)").font(.headline)
+                Text(ui.changeDetails(rows.count)).font(.headline)
                 Spacer()
-                Toggle("仅未匹配", isOn: $differences)
+                Toggle(ui.unmatchedOnly, isOn: $differences)
             }
             detailRow(nil).foregroundStyle(.secondary)
             if rows.isEmpty {
-                Text(result.rows.isEmpty ? "共同时间内没有可比较的状态变化。" : "当前筛选没有记录。")
+                Text(result.rows.isEmpty ? ui.noComparableChanges : ui.emptyFilter)
                     .font(.callout).foregroundStyle(.secondary)
             } else {
                 ScrollView {
@@ -124,22 +125,22 @@ struct ReplayHistoryPanel: View {
                     }
                 }.id(differences).frame(height: min(235, CGFloat(rows.count) * 28))
             }
-            Text("共同时间段  \(ReplayClock.full(result.start)) – \(ReplayClock.full(result.end))")
+            Text(ui.commonRange(ui.timestamp(result.start), ui.timestamp(result.end)))
                 .font(.caption).foregroundStyle(.secondary).monospacedDigit()
         }
     }
 
     private func detailRow(_ row: HistoryMatch?) -> some View {
         HStack(spacing: 6) {
-            Text(row?.matter.map(ReplayClock.short) ?? (row == nil ? "Matter" : "—"))
+            Text(row?.matter.map(ui.clock) ?? (row == nil ? "Matter" : "—"))
                 .frame(width: 103, alignment: .leading)
-            Text(row?.ha.map(ReplayClock.short) ?? (row == nil ? "HA" : "—"))
+            Text(row?.ha.map(ui.clock) ?? (row == nil ? "HA" : "—"))
                 .frame(width: 103, alignment: .leading)
-            let values = row.map { "\(channel.text($0.before)) → \(channel.text($0.after))" } ?? "变化"
+            let values = row.map { "\(ui.traceValue(channel, $0.before)) → \(ui.traceValue(channel, $0.after))" } ?? ui.changes
             Text(values).frame(maxWidth: .infinity, alignment: .leading).help(values)
-            Text(row?.difference.map { "\($0) ms" } ?? (row == nil ? "时间差" : "—"))
+            Text(row?.difference.map { "\($0) ms" } ?? (row == nil ? ui.offset : "—"))
                 .frame(width: 75, alignment: .trailing)
-            Text(row?.status.title ?? "结果")
+            Text(row.map { ui.matchStatus($0.status) } ?? ui.result)
                 .foregroundStyle(row == nil || row?.status == .matched ? Color.secondary : .orange)
                 .frame(width: 94, alignment: .trailing)
         }.font(.callout).monospacedDigit().lineLimit(1)

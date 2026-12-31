@@ -4,7 +4,7 @@
 
 [Back to the README](../README.md) · [Build on your Mac](../README.md#build) · [Hardware verification in Chinese](hardware-verification.md)
 
-These five views show the native macOS app in Matter Desk 1.3.0. The interface is in Simplified Chinese. All devices, rooms, readings and test results shown here are sample data.
+These five views show Matter Desk 1.3.0 in English, the default language. Use **Language** at the bottom of the sidebar to switch languages. All devices, rooms, readings and test results shown here are sample data.
 
 [Overview](#device-overview) · [Lights](#light-controls) · [Replay](#subscription-replay) · [Recording](#multi-device-recording) · [Stability](#stability-tests)
 

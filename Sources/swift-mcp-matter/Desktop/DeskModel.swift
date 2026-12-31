@@ -10,7 +10,7 @@ final class DeskModel: ObservableObject {
     let archives = ArchiveCenter()
     @Published var records: [DeviceRecord] = []
     @Published var devices: [UInt64: DeviceSnapshot] = [:]
-    @Published var errors: [UInt64: String] = [:]
+    @Published var errors: [UInt64: DeskMessage] = [:]
     @Published var loading: Set<UInt64> = []
     @Published var busy: Set<UInt64> = []
     @Published var capabilities: [UInt64: [Capability]] = [:]
@@ -21,20 +21,27 @@ final class DeskModel: ObservableObject {
     @Published var operations: [MCPOperation] = []
     @Published var events: [UInt64: EventBuffer] = [:]
     @Published var selected: DeskPage? = .overview
-    @Published var alert: String?
-    @Published var startupFailure: String?
+    @Published var alert: DeskMessage?
+    @Published var startupFailure: DeskMessage?
     @Published var pairing = false
     @Published var offline: HomeAssistantSnapshot?
     @Published var editing: DeviceRecord?
-    @Published var settingsProblem: String?
+    @Published var settingsProblem: DeskMessage?
     @Published var ready = false
     @Published var trustCount = 0
     private var watchers: [UInt64: DeviceWatch] = [:]
     private var running = false
     private var paused: Set<UInt64> = []
 
-    func title(_ record: DeviceRecord) -> String {
-        record.name ?? devices[record.id]?.name ?? "设备 #\(record.id)"
+    // Resolve only the fallback in the display language. Keep captured names
+    // unchanged when a subscription is frozen or a recording is in progress.
+    private func name(_ record: DeviceRecord) -> String? {
+        let snapshot = devices[record.id]
+        return [record.name, snapshot?.nodeLabel, snapshot?.product].compactMap { $0 }.first { !$0.isEmpty }
+    }
+
+    func title(_ record: DeviceRecord, in ui: DeskLanguage) -> String {
+        name(record) ?? ui.deviceFallback(record.id)
     }
 
     func start() async {
@@ -60,7 +67,7 @@ final class DeskModel: ObservableObject {
             }
         } catch is CancellationError {
         } catch {
-            startupFailure = error.localizedDescription
+            startupFailure = DeskMessage(error)
             ready = false
         }
     }
@@ -84,7 +91,7 @@ final class DeskModel: ObservableObject {
         Task {
             defer { labBusy = false }
             do { _ = try await controller.startStability(nodes: nodes, rounds: rounds, interval: interval) }
-            catch { alert = error.localizedDescription }
+            catch { alert = DeskMessage(error) }
             await syncLab()
         }
     }
@@ -95,7 +102,7 @@ final class DeskModel: ObservableObject {
         Task {
             defer { labBusy = false }
             do { _ = try await controller.stopStability(id: id) }
-            catch { alert = error.localizedDescription }
+            catch { alert = DeskMessage(error) }
             await syncLab()
         }
     }
@@ -106,7 +113,7 @@ final class DeskModel: ObservableObject {
             let previous = history.entries[id]?.first?.id
             let newReports = list.prefix { $0.id != previous }
             if let failed = newReports.first(where: { $0.restored == false }) {
-                alert = "无法确认「\(failed.name)」已恢复，请立即检查灯具的实际状态。"
+                alert = DeskMessage { [name = failed.name] in $0.restoreWarning(name) }
             }
         }
         history = next
@@ -132,7 +139,7 @@ final class DeskModel: ObservableObject {
             await withTaskGroup(of: Void.self) { group in
                 for record in records { group.addTask { await self.refresh(record.id) } }
             }
-        } catch { alert = error.localizedDescription }
+        } catch { alert = DeskMessage(error) }
     }
 
     func refresh(_ id: UInt64) async {
@@ -153,7 +160,7 @@ final class DeskModel: ObservableObject {
             devices[id] = updated
             errors[id] = nil
         } catch is CancellationError {
-        } catch { errors[id] = error.localizedDescription }
+        } catch { errors[id] = DeskMessage(error) }
     }
 
     func toggleWatch(_ id: UInt64) async {
@@ -170,7 +177,7 @@ final class DeskModel: ObservableObject {
                 paused.remove(id)
                 events[id] = watchers[id]?.current()
             }
-        } catch { alert = error.localizedDescription }
+        } catch { alert = DeskMessage(error) }
     }
 
     func health(_ id: UInt64) -> WatchHealth? { watchers[id]?.health() }
@@ -181,45 +188,45 @@ final class DeskModel: ObservableObject {
         })
     }
 
-    func startGroup(_ selection: Set<UInt64>, seconds: Int, size: Int) {
+    func startGroup(_ selection: Set<UInt64>, seconds: Int, size: Int, in ui: DeskLanguage) {
         guard !archives.active, !selection.isEmpty else { return }
         let panel = NSOpenPanel()
-        panel.title = "选择多设备归档的保存位置"
-        panel.message = "将新建一个私有子目录。归档含实际时间和读数，请选择本机非共享位置。"
-        panel.prompt = "开始归档"
+        panel.title = ui.groupLocation
+        panel.message = ui.groupLocationHelp
+        panel.prompt = ui.startArchive
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let parent = panel.url else { return }
         let inputs = records.enumerated().compactMap { offset, record -> ArchiveCenter.Input? in
             guard selection.contains(record.id), !paused.contains(record.id), let watch = watchers[record.id] else { return nil }
-            return .init(node: record.id, sample: offset + 1, title: title(record)) { after, pin in
+            return .init(node: record.id, sample: offset + 1, title: name(record)) { after, pin in
                 try watch.timeline(after: after, through: pin, limit: 512)
             }
         }
         guard inputs.count == selection.count else {
-            alert = "所选设备的订阅已变化，请重新选择"
+            alert = DeskMessage { $0.subscriptionChanged }
             return
         }
         let root = parent.appendingPathComponent("Matter-\(Date().epochMS)", isDirectory: true)
         do { try archives.start(inputs, at: root, seconds: seconds, size: size) }
-        catch { alert = error.localizedDescription }
+        catch { alert = DeskMessage(error) }
     }
 
-    func startRecording(_ id: UInt64, seconds: Int) {
-        guard !recording.active, let url = recording.chooseFile() else { return }
+    func startRecording(_ id: UInt64, seconds: Int, in ui: DeskLanguage) {
+        guard !recording.active, let url = recording.chooseFile(in: ui) else { return }
         guard let watch = watchers[id], let record = records.first(where: { $0.id == id }) else {
-            alert = "订阅已结束，请重新选择设备"
+            alert = DeskMessage { $0.subscriptionEnded }
             return
         }
-        recording.start(node: id, title: title(record), to: url, seconds: seconds) { after, pin in
+        recording.start(node: id, title: name(record), to: url, seconds: seconds) { after, pin in
             try watch.timeline(after: after, through: pin, limit: 512)
         }
     }
 
     func freeze(_ id: UInt64) {
         guard let watch = watchers[id], let record = records.first(where: { $0.id == id }) else { return }
-        replay.set(watch.snapshot(), node: id, title: title(record))
+        replay.set(watch.snapshot(), node: id, title: name(record))
         selected = .replay
     }
 
@@ -250,7 +257,7 @@ final class DeskModel: ObservableObject {
         Task {
             defer { busy.remove(id) }
             do { try await action() }
-            catch { alert = error.localizedDescription }
+            catch { alert = DeskMessage(error) }
             await refresh(id)
         }
     }
@@ -260,7 +267,7 @@ final class DeskModel: ObservableObject {
             let result = try await action()
             struct Result: Decodable { let verified: Bool? }
             if try JSONDecoder().decode(Result.self, from: Data(result.utf8)).verified == false {
-                self.alert = "设备已应答，当前回读与目标不同。请检查最新状态。"
+                self.alert = DeskMessage { $0.readbackMismatch }
             }
         }
     }
@@ -279,7 +286,7 @@ final class DeskModel: ObservableObject {
     func loadCapabilities(_ id: UInt64) async {
         do { capabilities[id] = try await controller.capabilities(id) }
         catch is CancellationError {}
-        catch { alert = error.localizedDescription }
+        catch { alert = DeskMessage(error) }
     }
 
     func save(_ record: DeviceRecord, name: String, room: String, readOnly: Bool, mcpAccess: MCPAccess) async {
@@ -288,7 +295,7 @@ final class DeskModel: ObservableObject {
             editing = nil
             records = try await controller.records()
             await refresh(record.id)
-        } catch { settingsProblem = error.localizedDescription }
+        } catch { settingsProblem = DeskMessage(error) }
     }
 
     func export(name: String, text: String) {
@@ -299,7 +306,7 @@ final class DeskModel: ObservableObject {
         do {
             try Data(text.utf8).write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        } catch { alert = error.localizedDescription }
+        } catch { alert = DeskMessage(error) }
     }
 }
 

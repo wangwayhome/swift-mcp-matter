@@ -8,10 +8,10 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-  <img src="docs/screenshots/overview.png" alt="Matter Desk on macOS showing nine devices, room and permission filters, live readings and available controller slots">
+  <img src="docs/screenshots/overview.png" alt="Matter Desk in English with nine devices, room and MCP filters, live readings and the Language selector at the bottom left">
 </picture>
 
-*Device overview with sample data. The macOS interface is in Simplified Chinese.* [Explore all five desktop views →](docs/screenshots.md)
+*Device Overview in English with sample data.* [Light mode](docs/screenshots/overview.png) · [Dark mode](docs/screenshots/overview-dark.png) · [All five views →](docs/screenshots.md)
 
 **Source and documentation only.** Build on your Mac. This independent testing project does not distribute prebuilt apps or installers. New controllers use test vendor ID `0xFFF1`. The project claims no certification or endorsement by the Connectivity Standards Alliance.
 
@@ -26,6 +26,8 @@ Scripts/build-app.sh release
 open ".build/release/Matter Desk.app"
 printf '%s\n' "$PWD/.build/release/swift-mcp-matter"
 ~~~
+
+Matter Desk starts in English. Choose **English**, **简体中文** or **日本語** from **Language** at the bottom of the sidebar or from **Matter Desk → Language** in the menu bar. Changes take effect immediately and persist across launches. Device and room names stay as entered.
 
 For the CLI alone, run `swift build -c release`. Rebuild and restart your client after updating the source. The app uses an ad hoc signature, with no Developer ID signature or Apple notarization. `Scripts/package.sh` is for local verification only. Keep `dist/` private.
 

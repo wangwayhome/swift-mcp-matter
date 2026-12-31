@@ -1,0 +1,2 @@
+"NSBluetoothAlwaysUsageDescription" = "Matter Desk 需要使用蓝牙来配对尚未入网的 Matter 设备。";
+"NSLocalNetworkUsageDescription" = "Matter Desk 需要访问局域网来发现和控制 Matter 设备。";

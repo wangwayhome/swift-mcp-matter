@@ -7,11 +7,11 @@
 [从源码构建](#构建) · [配对设备](#配对局域网设备) · [接入 Codex](#接入-codex) · [接入 Cursor](#接入-cursor) · [MCP 工具](#mcp-工具)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-  <img src="docs/screenshots/overview.png" alt="Matter Desk 设备总览，按房间和 MCP 权限筛选设备，查看灯光、温湿度和控制器名额">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/zh-CN/overview-dark.png">
+  <img src="docs/screenshots/zh-CN/overview.png" alt="Matter Desk 简体中文界面，显示九台设备、实时读数、房间与 MCP 权限筛选，左下角可切换语言">
 </picture>
 
-*设备总览使用演示数据。* [查看全部五个桌面视图 →](docs/screenshots.zh-CN.md)
+*简体中文设备总览，使用演示数据。* [浅色原图](docs/screenshots/zh-CN/overview.png) · [深色原图](docs/screenshots/zh-CN/overview-dark.png) · [查看全部五个视图 →](docs/screenshots.zh-CN.md)
 
 **仅提供源码和文档。** 请按[快速上手](docs/quick-start.md)在 Mac 上构建，项目不提供预编译应用或安装包。这是独立开发的测试工具，新建控制器使用测试厂商编号 `0xFFF1`。项目不声称已获 Connectivity Standards Alliance 认证或背书。
 
@@ -26,6 +26,8 @@ Scripts/build-app.sh release
 open ".build/release/Matter Desk.app"
 printf '%s\n' "$PWD/.build/release/swift-mcp-matter"
 ~~~
+
+首次启动默认为英语。在侧栏底部的 **Language** 或菜单栏的 **Matter Desk → Language** 中可选择 **English**、**简体中文** 或 **日本語**。切换后立即生效，下次启动沿用上次的选择。设备和房间名称保持原样。
 
 如果只需要命令行程序，运行 `swift build -c release` 即可。更新源码后请重新构建并重启客户端。
 

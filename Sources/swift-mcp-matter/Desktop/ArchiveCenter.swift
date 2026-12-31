@@ -7,18 +7,18 @@ final class ArchiveCenter: ObservableObject {
     struct Input: Sendable {
         let node: UInt64
         let sample: Int
-        let title: String
+        let title: String?
         let read: ArchiveRecorder.Source
     }
 
     struct Row: Identifiable {
         let node: UInt64
         let sample: Int
-        let title: String
+        let title: String?
         let folder: URL
         var id: UInt64 { node }
         var stats: ArchiveStats?
-        var problem: String?
+        var problem: DeskMessage?
         var stopping = false
         var running: Bool { stats?.end == nil && problem == nil }
     }
@@ -29,7 +29,7 @@ final class ArchiveCenter: ObservableObject {
     @Published private(set) var summary: GroupSummary?
     @Published private(set) var join: ArchiveJoin?
     @Published private(set) var busy = false
-    @Published private(set) var problem: String?
+    @Published private(set) var problem: DeskMessage?
     private var tasks: [UInt64: Task<Void, Never>] = [:]
 
     var active: Bool { !tasks.isEmpty }
@@ -58,7 +58,7 @@ final class ArchiveCenter: ObservableObject {
                     }
                     self?.update(node, stats: stats)
                 } catch {
-                    self?.update(node, error: (error as? MatterError)?.localizedDescription ?? "未能完成归档，请检查本机权限和空间")
+                    self?.update(node, error: (error as? MatterError).map(DeskMessage.init) ?? DeskMessage { $0.recordingFailed })
                 }
                 self?.tasks[node] = nil
                 if self?.tasks.isEmpty == true { self?.deadline = nil }
@@ -66,7 +66,7 @@ final class ArchiveCenter: ObservableObject {
         }
     }
 
-    private func update(_ node: UInt64, stats: ArchiveStats? = nil, error: String? = nil) {
+    private func update(_ node: UInt64, stats: ArchiveStats? = nil, error: DeskMessage? = nil) {
         guard let i = rows.firstIndex(where: { $0.node == node }) else { return }
         if let stats { rows[i].stats = stats }
         rows[i].problem = error
@@ -102,7 +102,7 @@ final class ArchiveCenter: ObservableObject {
                 let result = try await Task.detached(priority: .userInitiated, operation: action).value
                 apply(result)
             } catch {
-                problem = (error as? MatterError)?.localizedDescription ?? "无法访问所选文件，请确认文件完整且在本机可用"
+                problem = (error as? MatterError).map(DeskMessage.init) ?? DeskMessage { $0.fileAccessFailed }
             }
         }
     }

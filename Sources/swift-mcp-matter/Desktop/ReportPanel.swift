@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ReportPanel: View {
+    @Environment(\.deskLanguage) private var ui
     @ObservedObject var model: DeskModel
     let record: DeviceRecord
     @ViewState private var confirm: UInt16?
@@ -11,57 +12,57 @@ struct ReportPanel: View {
 
     var body: some View {
         Panel {
-            Text("设备验收").font(.headline)
-            Text("只读验收将连续读取三次，并核对设备的端点、读数和集群清单。")
+            Text(ui.deviceTests).font(.headline)
+            Text(ui.auditHelp)
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("开始只读验收") { model.audit(id) }.buttonStyle(.borderedProminent)
+                Button(ui.audit) { model.audit(id) }.buttonStyle(.borderedProminent)
                 if record.readOnly != true {
                     ForEach(model.devices[id]?.statusEndpoints.filter(\.isLight) ?? []) { ep in
-                        Button("灯光实控测试 · 端点 \(ep.id)…") { confirm = ep.id }
+                        Button(ui.lightTest(ep.id)) { confirm = ep.id }
                             .disabled(!model.reachable(id))
                     }
                 }
-                if model.busy.contains(id) { ProgressView().controlSize(.small); Text("正在执行…") }
+                if model.busy.contains(id) { ProgressView().controlSize(.small); Text(ui.running) }
             }.disabled(model.busy.contains(id))
         }
-        .confirmationDialog("对 \(model.title(record)) 端点 \(confirm ?? 0) 执行实控测试？",
+        .confirmationDialog(ui.confirmLightTest(model.title(record, in: ui), confirm ?? 0),
                             isPresented: .init(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                             titleVisibility: .visible, presenting: confirm) { ep in
-            Button("执行并尝试恢复") { model.audit(id, light: ep) }
+            Button(ui.runAndRestore) { model.audit(id, light: ep) }
         } message: { _ in
-            Text("灯会实际开关，并按能力改变亮度和色温。测试后将尝试恢复原值并回读。请确保现场安全，等待结果后再退出。")
+            Text(ui.lightWarning)
         }
         if let report {
             HStack {
-                Picker("本次会话", selection: .init(get: { report.id }, set: { chosen = $0 })) {
+                Picker(ui.session, selection: .init(get: { report.id }, set: { chosen = $0 })) {
                     ForEach(list) { entry in
-                        let mode = entry.mode == "light" ? "灯光实控" : "只读验收"
-                        Text("\(entry.started.formatted(date: .omitted, time: .standard))  ·  \(mode)  ·  \(entry.passed ? "通过" : "未通过")")
+                        let mode = entry.mode == "light" ? ui.lightControlTest : ui.readOnlyTest
+                        Text(ui.reportTitle(ui.date(entry.started), mode, entry.passed ? ui.passed : ui.failed))
                             .tag(entry.id)
                     }
                 }
                 .onChange(of: list.first?.id) { _, _ in chosen = nil }
-                Text("保留最近 \(VerificationHistory.capacity) 份，退出前可导出")
+                Text(ui.reportLimit(VerificationHistory.capacity))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Panel {
                 HStack {
-                    Label(report.passed ? "验收通过" : "验收未通过",
+                    Label(report.passed ? ui.testPassed : ui.testFailed,
                           systemImage: report.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
                         .font(.headline).foregroundStyle(report.passed ? Color.green : .red)
-                    Text(report.started.formatted(date: .abbreviated, time: .standard)).foregroundStyle(.secondary)
+                    Text(ui.date(report.started, date: .abbreviated)).foregroundStyle(.secondary)
                     Spacer()
-                    Menu("导出报告") {
+                    Menu(ui.exportReport) {
                         Button("Markdown…") { model.export(name: "matter-\(id).md", text: report.markdown) }
                         Button("JSON…") {
                             do { model.export(name: "matter-\(id).json", text: try MatterJSON.stringify(report.json)) }
-                            catch { model.alert = error.localizedDescription }
+                            catch { model.alert = DeskMessage(error) }
                         }
                     }.fixedSize()
                 }
                 if let restored = report.restored {
-                    Text(restored ? "最终回读与测试前一致" : "未确认恢复，请检查灯具")
+                    Text(restored ? ui.restored : ui.notRestored)
                         .foregroundStyle(restored ? Color.green : .red)
                 }
                 ForEach(Array(report.steps.enumerated()), id: \.offset) { _, step in
@@ -70,9 +71,9 @@ struct ReportPanel: View {
                         Image(systemName: step.status == .passed ? "checkmark.circle" : step.status == .skipped ? "minus.circle" : "xmark.circle")
                             .foregroundStyle(step.status == .passed ? Color.green : step.status == .skipped ? .secondary : .red)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(step.name).font(.headline)
-                            Text("预期  \(step.expected)").foregroundStyle(.secondary)
-                            Text("实际  \(step.actual)")
+                            Text(ui.checkText(step.name)).font(.headline)
+                            Text(ui.expected(ui.checkText(step.expected))).foregroundStyle(.secondary)
+                            Text(ui.actual(ui.checkResult(step)))
                         }.textSelection(.enabled)
                         Spacer()
                         Text("\(step.elapsedMS) ms").foregroundStyle(.secondary).monospacedDigit()

@@ -25,22 +25,30 @@ final class DeskDelegate: NSObject, NSApplicationDelegate {
 struct DesktopApp: App {
     @NSApplicationDelegateAdaptor(DeskDelegate.self) private var delegate
     @StateObject private var model = DeskModel()
+    @AppStorage(DeskLanguage.preferenceKey) private var language: DeskLanguage = .english
 
     var body: some Scene {
         Window("Matter Desk", id: "main") {
-            Dashboard(model: model).onAppear {
+            Dashboard(ui: $language, model: model).deskLanguage(language).onAppear {
                 delegate.recording = model.recording
                 delegate.archives = model.archives
             }
         }
-            .defaultSize(width: 1110, height: 755)
+        .defaultSize(width: 1110, height: 755)
+        .commands {
+            CommandGroup(after: .appSettings) {
+                DeskLanguagePicker(language: $language)
+            }
+        }
         MenuBarExtra("Matter Desk", systemImage: "dot.radiowaves.left.and.right") {
             DeskMenu(model: model, recording: model.recording, archives: model.archives)
+                .deskLanguage(language)
         }
     }
 }
 
 private struct DeskMenu: View {
+    @Environment(\.deskLanguage) private var ui
     @ObservedObject var model: DeskModel
     @ObservedObject var recording: ArchiveRecording
     @ObservedObject var archives: ArchiveCenter
@@ -53,32 +61,33 @@ private struct DeskMenu: View {
     }
 
     var body: some View {
-        Button("打开 Matter Desk") { show(.overview) }
-        Button(model.stability.current?.state == .running ? "查看稳定性进度" : "验收中心") { show(DeskPage.lab) }
-        Button(recording.active ? "查看正在进行的归档" : "订阅回放") { show(.replay) }
-        Button(archives.active ? "归档中心 · \(archives.runningCount) 台录制中" : "归档中心") { show(.archives) }
+        Button(ui.openDesk) { show(.overview) }
+        Button(model.stability.current?.state == .running ? ui.viewTestProgress : ui.lab) { show(DeskPage.lab) }
+        Button(recording.active ? ui.viewRecording : ui.replay) { show(.replay) }
+        Button(archives.active ? ui.recordingMenu(archives.runningCount) : ui.archives) { show(.archives) }
         Divider()
         ForEach(model.records) { record in
             Button {
                 show(.device(record.id))
             } label: {
                 let device = model.devices[record.id]
-                let status = model.reachable(record.id) ? device?.summary ?? "在线" : "待确认"
-                Label("\(model.title(record))   \(status)", systemImage: device?.symbol ?? "sensor")
+                let status = model.reachable(record.id) ? device?.summary(in: ui) ?? ui.online : ui.pending
+                Label("\(model.title(record, in: ui))   \(status)", systemImage: device?.symbol ?? "sensor")
             }
         }
         Divider()
-        Button("退出 Matter Desk") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        Button(ui.quitDesk) { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 }
 
 private struct Dashboard: View {
+    @Binding var ui: DeskLanguage
     @ObservedObject var model: DeskModel
     @ViewState private var search = ""
 
     private var filtered: [DeviceRecord] {
         model.records.filter { record in
-            let fields = [model.title(record), record.room, model.devices[record.id]?.product]
+            let fields = [model.title(record, in: ui), record.room, model.devices[record.id]?.product]
             return search.isEmpty || fields.compactMap { $0 }.joined(separator: " ").localizedCaseInsensitiveContains(search)
         }
     }
@@ -86,21 +95,21 @@ private struct Dashboard: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $model.selected) {
-                Label("设备总览", systemImage: "square.grid.2x2").tag(DeskPage.overview)
+                Label(ui.overview, systemImage: "square.grid.2x2").tag(DeskPage.overview)
                 HStack {
-                    Label("验收中心", systemImage: "waveform.path.ecg.rectangle")
+                    Label(ui.lab, systemImage: "waveform.path.ecg.rectangle")
                     if model.stability.current?.state == .running {
                         Spacer()
-                        Text("采样中").font(.caption).foregroundStyle(.secondary)
+                        Text(ui.sampling).font(.caption).foregroundStyle(.secondary)
                     }
                 }.tag(DeskPage.lab)
-                Label("订阅回放", systemImage: "clock.arrow.circlepath").tag(DeskPage.replay)
+                Label(ui.replay, systemImage: "clock.arrow.circlepath").tag(DeskPage.replay)
                 ArchiveCenterLabel(archives: model.archives).tag(DeskPage.archives)
-                Label("MCP 调用记录", systemImage: "list.bullet.rectangle").tag(DeskPage.operations)
-                Section("本机设备") {
+                Label(ui.operations, systemImage: "list.bullet.rectangle").tag(DeskPage.operations)
+                Section(ui.localDevices) {
                     ForEach(filtered) { record in
                         HStack {
-                            Label(model.title(record), systemImage: model.devices[record.id]?.symbol ?? "sensor")
+                            Label(model.title(record, in: ui), systemImage: model.devices[record.id]?.symbol ?? "sensor")
                                 .lineLimit(1)
                             Spacer()
                             StatusDot(online: model.reachable(record.id))
@@ -108,26 +117,29 @@ private struct Dashboard: View {
                     }
                 }
             }
-            .searchable(text: $search, placement: .sidebar, prompt: "搜索名称、房间或型号")
+            .searchable(text: $search, placement: .sidebar, prompt: ui.searchPrompt)
             .safeAreaInset(edge: .bottom) {
-                HStack {
-                    Image(systemName: model.ready ? "checkmark.circle.fill" : "circle.dotted")
-                        .foregroundStyle(model.ready ? Color.green : Color.secondary)
-                    Text(model.ready ? "本机 MCP 已就绪" : "正在连接本机控制器").font(.callout)
-                    Spacer()
-                }.padding()
+                VStack(alignment: .leading, spacing: 12) {
+                    Divider()
+                    DeskLanguagePicker(language: $ui)
+                    Label(model.ready ? ui.mcpReady : ui.mcpConnecting,
+                          systemImage: model.ready ? "checkmark.circle.fill" : "circle.dotted")
+                        .foregroundStyle(.primary, model.ready ? Color.green : Color.secondary)
+                        .font(.callout)
+                }
+                .padding([.horizontal, .bottom])
             }
             .navigationSplitViewColumnWidth(min: 195, ideal: 230, max: 310)
         } detail: {
             Group {
                 if let failure = model.startupFailure {
                     ContentUnavailableView {
-                        Label("无法启动控制器", systemImage: "exclamationmark.triangle")
-                    } description: { Text(failure) } actions: {
-                        Button("重试") { Task { await model.start() } }
+                        Label(ui.startupFailed, systemImage: "exclamationmark.triangle")
+                    } description: { Text(failure.render(ui)) } actions: {
+                        Button(ui.retry) { Task { await model.start() } }
                     }
                 } else if !model.ready {
-                    ProgressView("正在启动 Matter…")
+                    ProgressView(ui.starting)
                 } else if model.selected == DeskPage.lab {
                     LabView(model: model)
                 } else if model.selected == DeskPage.replay {
@@ -140,11 +152,11 @@ private struct Dashboard: View {
                     DeviceDetail(model: model, record: record).id(record.id)
                 } else if model.records.isEmpty {
                     ContentUnavailableView {
-                        Label("连接第一台设备", systemImage: "sensor.tag.radiowaves.forward")
+                        Label(ui.firstDevice, systemImage: "sensor.tag.radiowaves.forward")
                     } description: {
-                        Text("在 Home Assistant 打开设备页，选择「共享设备」，然后输入临时配对码。")
+                        Text(ui.sharingHelp)
                     } actions: {
-                        Button("添加设备") { model.pairing = true }.buttonStyle(.borderedProminent)
+                        Button(ui.addDevice) { model.pairing = true }.buttonStyle(.borderedProminent)
                     }
                 } else {
                     Overview(model: model)
@@ -157,12 +169,12 @@ private struct Dashboard: View {
         .frame(minWidth: 855, minHeight: 560)
         .toolbar {
             if !model.loading.isEmpty { ProgressView().controlSize(.small) }
-            Button("刷新设备", systemImage: "arrow.clockwise") {
+            Button(ui.refresh, systemImage: "arrow.clockwise") {
                 Task { await model.reload() }
             }.keyboardShortcut("r").disabled(!model.ready || !model.loading.isEmpty)
-            Button("分析 HA 诊断文件", systemImage: "doc.text.magnifyingglass") { model.importDiagnostics() }
+            Button(ui.inspectDiagnostics, systemImage: "doc.text.magnifyingglass") { model.importDiagnostics(in: ui) }
                 .keyboardShortcut("o")
-            Button("添加设备", systemImage: "plus") { model.pairing = true }
+            Button(ui.addDevice, systemImage: "plus") { model.pairing = true }
                 .keyboardShortcut("n").disabled(!model.ready)
         }
         // Keep the menu-bar model and MCP subscriptions current with the window closed.
@@ -177,7 +189,7 @@ private struct Dashboard: View {
             DevicePreferences(model: model, record: record)
         }
         .alert("Matter Desk", isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
-            Button("好") { model.alert = nil }
-        } message: { Text(model.alert ?? "") }
+            Button(ui.ok) { model.alert = nil }
+        } message: { Text(model.alert?.render(ui) ?? "") }
     }
 }

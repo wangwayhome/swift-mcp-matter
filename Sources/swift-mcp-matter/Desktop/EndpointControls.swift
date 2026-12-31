@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct EndpointControls: View {
+    @Environment(\.deskLanguage) private var ui
     @ObservedObject var model: DeskModel
     let id: UInt64
     let ep: EndpointSummary
@@ -17,20 +18,20 @@ struct EndpointControls: View {
 
     var body: some View {
         if let on {
-            Button(on ? "关闭" : "开启", systemImage: "power") {
+            Button(on ? ui.turnOff : ui.turnOn, systemImage: "power") {
                 if ep.isLight { setPower(!on) } else { confirmPower = true }
             }
-            .confirmationDialog("确认\(on ? "关闭" : "开启")端点 \(ep.id)？", isPresented: $confirmPower, titleVisibility: .visible) {
-                Button(on ? "关闭" : "开启") { setPower(!on) }
-            } message: { Text("将直接改变连接的负载，请确认现场安全。") }
+            .confirmationDialog(ui.confirmPower(turnOn: !on, endpoint: ep.id), isPresented: $confirmPower, titleVisibility: .visible) {
+                Button(on ? ui.turnOff : ui.turnOn) { setPower(!on) }
+            } message: { Text(ui.loadWarning) }
         }
         if ep.isLight {
-            lighting.disabled(on == false).help(on == false ? "请先开灯" : "调整后点击应用")
+            lighting.disabled(on == false).help(on == false ? ui.lightOffHelp : ui.lightApplyHelp)
         }
         if ep.clusters.contains(0x102) {
             HStack {
                 ForEach(["open", "stop", "close"], id: \.self) { action in
-                    Button(["open": "打开窗帘", "stop": "停止", "close": "关闭窗帘"][action] ?? action) {
+                    Button(["open": ui.openCover, "stop": ui.stop, "close": ui.closeCover][action] ?? action) {
                         model.control(id) {
                             try await controller.setCover(nodeID: id, endpoint: ep.id, action: action, openPercent: nil)
                         }
@@ -38,7 +39,7 @@ struct EndpointControls: View {
                 }
             }
             if let closed = ep.readings["lift_closed_percent"]?.number {
-                ValueAdjustment(title: "开启比例", unit: "%", value: 100 - closed, bounds: 0...100) { value in
+                ValueAdjustment(title: ui.openPercent, unit: "%", value: 100 - closed, bounds: 0...100) { value in
                     model.control(id) {
                         try await controller.setCover(nodeID: id, endpoint: ep.id, action: "position", openPercent: Int(value))
                     }
@@ -46,13 +47,13 @@ struct EndpointControls: View {
             }
         }
         if let speed = ep.readings["fan_setting_percent"]?.number {
-            ValueAdjustment(title: "设定风速", unit: "%", value: speed, bounds: 0...100) { value in
+            ValueAdjustment(title: ui.fanSpeed, unit: "%", value: speed, bounds: 0...100) { value in
                 model.control(id) { try await controller.setFan(nodeID: id, endpoint: ep.id, percent: Int(value)) }
             }
         }
         ForEach(["heating", "cooling"], id: \.self) { kind in
             if let setpoint = ep.readings[kind + "_c"]?.number {
-                ValueAdjustment(title: kind == "heating" ? "制热" : "制冷", unit: "°C", value: setpoint,
+                ValueAdjustment(title: kind == "heating" ? ui.heating : ui.cooling, unit: "°C", value: setpoint,
                                 bounds: min(5, setpoint)...max(35, setpoint), step: 0.5) { value in
                     model.control(id) {
                         try await controller.setThermostat(nodeID: id, endpoint: ep.id, kind: kind, celsius: value)
@@ -67,7 +68,7 @@ struct EndpointControls: View {
         let low = max(1, fields["min_level"]?.number ?? 1)
         let high = min(254, fields["max_level"]?.number ?? 254)
         if let level = fields["level"]?.number, low < high {
-            ValueAdjustment(title: "亮度", unit: "", value: level, bounds: low...high) { value in
+            ValueAdjustment(title: ui.brightness, unit: "", value: level, bounds: low...high) { value in
                 model.control(id) {
                     try await controller.setLevel(nodeID: id, endpoint: ep.id, level: UInt8(value), transitionTime: 2)
                 }
@@ -76,7 +77,7 @@ struct EndpointControls: View {
         if let temperature = fields["color_temperature_mireds"]?.number,
            let minimum = fields["min_mireds"]?.number, let maximum = fields["max_mireds"]?.number,
            minimum >= 1, maximum < 65535, minimum < maximum {
-            ValueAdjustment(title: "色温", unit: " mired", value: temperature, bounds: minimum...maximum) { value in
+            ValueAdjustment(title: ui.colorTemperature, unit: " mired", value: temperature, bounds: minimum...maximum) { value in
                 model.control(id) {
                     try await controller.setColor(nodeID: id, endpoint: ep.id, hue: nil, saturation: nil,
                                                   colorTemperatureMireds: UInt16(value))
@@ -87,6 +88,7 @@ struct EndpointControls: View {
 }
 
 private struct ValueAdjustment: View {
+    @Environment(\.deskLanguage) private var ui
     let title: String
     let unit: String
     let value: Double
@@ -97,15 +99,15 @@ private struct ValueAdjustment: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(title).frame(width: 60, alignment: .leading)
+            Text(title).frame(width: 122, alignment: .leading)
             Slider(value: .init(get: { draft ?? min(bounds.upperBound, max(bounds.lowerBound, value)) },
                                 set: { draft = min(bounds.upperBound, max(bounds.lowerBound, ($0 / step).rounded() * step)) }), in: bounds) { Text(title) }.labelsHidden()
-            Text((draft ?? value).formatted(.number.precision(.fractionLength(0...2))) + unit)
+            Text((draft ?? value).formatted(.number.locale(ui.locale).precision(.fractionLength(0...2))) + unit)
                 .monospacedDigit().frame(minWidth: 79, alignment: .trailing)
-            Button("应用") {
+            Button(ui.apply) {
                 if let draft { apply(draft) }
                 draft = nil
-            }.disabled(draft == nil || draft == value).accessibilityLabel("应用\(title)")
+            }.disabled(draft == nil || draft == value).accessibilityLabel(ui.applyValue(title))
         }
     }
 }

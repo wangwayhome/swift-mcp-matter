@@ -7,11 +7,11 @@
 [ビルド](#ビルド) · [ペアリング](#デバイスのペアリング) · [Codex](#codex-との接続) · [Cursor](#cursor-との接続) · [MCP ツール](#mcp-ツール)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-  <img src="docs/screenshots/overview.png" alt="Matter Desk のデバイス一覧。9 台の状態、センサーの測定値、コントローラの空き枠を表示し、部屋と MCP 権限で絞り込めます">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ja/overview-dark.png">
+  <img src="docs/screenshots/ja/overview.png" alt="日本語表示の Matter Desk。9 台のデバイスと測定値、部屋と MCP 権限の絞り込み、左下の言語メニュー">
 </picture>
 
-*アプリの画面は簡体字中国語です。画像にはサンプルデータを使用しています。* [5 つの画面を日本語の解説付きで見る →](docs/screenshots.ja.md)
+*日本語のデバイス一覧（サンプルデータ）*　[ライトモード](docs/screenshots/ja/overview.png) · [ダークモード](docs/screenshots/ja/overview-dark.png) · [5 つの画面を見る →](docs/screenshots.ja.md)
 
 **公開しているのはソースコードとドキュメントのみです。** ビルド済みのアプリやインストーラは配布していません。このプロジェクトは独立した検証用ツールです。新しいコントローラはテスト用ベンダー ID `0xFFF1` を使用します。Connectivity Standards Alliance の認証や推奨を受けているとは表明していません。
 
@@ -26,6 +26,8 @@ Scripts/build-app.sh release
 open ".build/release/Matter Desk.app"
 printf '%s\n' "$PWD/.build/release/swift-mcp-matter"
 ~~~
+
+初回起動時の表示言語は英語です。サイドバー下部の **Language** またはメニューバーの **Matter Desk → Language** から **English**、**简体中文**、**日本語** を選べます。変更はすぐに反映され、次回も同じ言語で起動します。デバイス名と部屋名は入力したまま表示されます。
 
 CLI だけを使う場合は `swift build -c release` を実行します。ソースを更新したら、再ビルドしてクライアントを再起動してください。アプリはアドホック署名を使用します。Developer ID 署名と Apple の公証はありません。`Scripts/package.sh` はローカルでの検証用です。`dist/` の内容は公開しないでください。
 
@@ -49,10 +51,10 @@ CLI は標準入力でリクエストを待つため、MCP クライアントか
 
 [画面の解説](docs/screenshots.ja.md) · [実機での検証結果と制約（中国語）](docs/hardware-verification.md)
 
-- **記録と再生**　「归档中心」でデバイス、記録時間、ファイルごとの件数を選びます。「仅当前」は現在のメモリに残っている分だけを保存します。記録フォルダを開くと、複数ファイルにまたがる再生や HTML 形式での出力ができます。アプリの起動中は `.build/release/swift-mcp-matter --watch-summary` でも件数を確認できます。記録には実際の時刻と測定値が含まれるので、非公開で保管してください。
-- **コントローラ**　「设备总览」から「控制器总览」を開き、ベンダーごとの登録数、空き枠、本機の所属を確認します。登録枠に空きがない機器だけに絞り込めます。Markdown で書き出す一覧では名前や識別子の代わりに通し番号を使います。報告値と一覧の件数が合わない場合は未確認のままにします。
+- **記録と再生**　「アーカイブ」でデバイス、記録時間、ファイルごとの件数を選びます。「現在分のみ」は現在のメモリに残っている分だけを保存します。記録フォルダを開くと、複数ファイルにまたがる再生や HTML 形式での出力ができます。アプリの起動中は `.build/release/swift-mcp-matter --watch-summary` でも件数を確認できます。記録には実際の時刻と測定値が含まれるので、非公開で保管してください。
+- **コントローラ**　「デバイス一覧」から「コントローラ一覧」を開き、ベンダーごとの登録数、空き枠、本機の所属を確認します。登録枠に空きがない機器だけに絞り込めます。Markdown で書き出す一覧では名前や識別子の代わりに通し番号を使います。報告値と一覧の件数が合わない場合は未確認のままにします。
 - **HA の診断**　⌘O または `.build/release/swift-mcp-matter --inspect-ha diagnostic.json` で 1 台分の診断ファイルをオフラインで確認します。アプリで対象を選ぶと、最新の測定値と比較できます。キャッシュとの差だけでは同期の失敗を判断できません。
-- **安定性と機能の比較**　「验收中心」で応答時間と履歴を確認します。各回の JSON を書き出し、`python3 Scripts/stability_report.py run.json report.html` でグラフに変換できます。「基线对比」で基準となる機能一覧を保存し、更新後の状態と比較できます。`--compare-profiles before.json after.json` はオフラインで使えます。[コマンド例](docs/lab.md#examples)も参照してください。
+- **安定性と機能の比較**　「テストセンター」で応答時間と履歴を確認します。各回の JSON を書き出し、`python3 Scripts/stability_report.py run.json report.html` でグラフに変換できます。「基準と比較」で基準となる機能一覧を保存し、更新後の状態と比較できます。`--compare-profiles before.json after.json` はオフラインで使えます。[コマンド例](docs/lab.md#examples)も参照してください。
 - **アクセス権**　デバイスの `read_only` はアプリと MCP の両方からの書き込みを制限します。アプリからの操作を許可しても MCP は `read_only` にできます。`control` では 6 つの `set_*` ツールを使えます。`full` ではさらに任意のコマンド、実機の操作テスト、共有、ローカル登録の削除が可能です。新規ペアリングで書き込みを許可した場合は `control`、旧版で操作可能だった機器は `full` を引き継ぎます。権限の変更はアプリで行います。クライアント側の許可リストも適用されます。
 
 まず Swift と Python 3 のテストを実行し、実機に接続せずに MCP ツールの定義を確認します。
@@ -98,7 +100,7 @@ default_tools_approval_mode = "prompt"
 enabled_tools = ["matter_status", "list_devices", "get_device", "set_on_off"]
 ~~~
 
-`set_on_off` はコンセントなども操作できます。アプリのデバイス設定で対象の照明だけを操作可能にして、MCP 権限を「日常控制」（`control`）にします。消灯している照明を選び、「テスト照明」を `list_devices` で確認した実際の名前に置き換えて、次の指示を 1 つずつ送ります。
+`set_on_off` はコンセントなども操作できます。アプリのデバイス設定で対象の照明だけを操作可能にして、MCP 権限を「日常操作」（`control`）にします。消灯している照明を選び、「テスト照明」を `list_devices` で確認した実際の名前に置き換えて、次の指示を 1 つずつ送ります。
 
 > 「テスト照明」を探し、照明であることと、オン・オフできるエンドポイントが 1 つだけであることを確認してください。対象が曖昧なら先に私に確認してください。消灯していれば点灯し、実際の状態を読み取ってください。
 
