@@ -1,11 +1,26 @@
 # Matter Desk 1.3.0
 
-适用于本机架构的 macOS 15.4 或更高版本。桌面端和命令行共享同一个本地 Matter 控制器。这是本地 ad hoc 签名版本，未经 Apple 公证。
+项目只公开源码和文档。桌面端和命令行共享同一个本地 Matter 控制器。新建控制器使用测试厂商编号 `0xFFF1`，用于开发和测试。
+
+## 从源码构建
+
+需要 macOS 15.4 或更高版本、Swift 6.2+ 和含 `Matter.framework` 的 macOS SDK。可使用 Apple Command Line Tools 或 Xcode 26.2+。没有开发工具时，在终端执行 `xcode-select --install`，安装后用 `swift --version` 核对版本。
+
+在源码仓库根目录运行以下命令。第一行同时生成桌面应用和命令行程序。缺少依赖时，Swift Package Manager 会联网获取 `Package.resolved` 锁定的版本。
+
+~~~bash
+Scripts/build-app.sh release
+open ".build/release/Matter Desk.app"
+~~~
+
+应用使用本机临时签名（ad hoc），未使用 Developer ID，也未做 Apple 公证。构建时不需要开发者签名证书。后续示例从仓库根目录执行，Python 脚本需要 Python 3。
+
+如果正在核验自己用 `Scripts/package.sh` 生成的本机副本，可直接在副本目录打开 `Matter Desk.app`。运行示例时把 `.build/release/` 换成 `./`，将报告写入另一个私有目录。请勿上传构建产物、配对数据或实际设备记录。
 
 ## 启动与配对
 
-1. 解压后双击 **Matter Desk.app**，按提示允许本地网络访问。Mac 要能连到设备所在局域网，Thread 设备还需要可达的边界路由器。
-2. 生产设备首次配对前，在程序包目录执行 `python3 Scripts/refresh-trust.py`，然后退出并重新打开应用。该脚本需要 Python 3，会联网从 CSA 生产 DCL 下载公开证书，仅写入本应用目录。
+1. 首次启动时，按提示允许本地网络访问。Mac 要能连到设备所在局域网，Thread 设备还需要可达的边界路由器。
+2. 生产设备首次配对前，执行 `python3 Scripts/refresh-trust.py`，然后退出并重新打开应用。该脚本从 CSA 生产 DCL 下载用于核验设备身份的公开证书，保存在本机的应用数据目录。此步骤无需为应用签名。
 3. 在 Home Assistant 的 Matter 设备页选择「共享设备」，确认后会产生临时码。先在「管理结构」确认仍有空位。已配对的设备应使用新生成的临时码。
 4. 点击应用右上角 **＋**，在安全输入框中填写临时码，或选择本机的 Matter 二维码图片。配对码和网络凭据应留在本机。应用默认严格认证、只读。只有身份明确的实验样机才适合使用一次性认证例外。
 5. 在「设备设置」中修改本机名称、房间与权限。只读限制同时适用于桌面和 MCP。取消只读后，可以单独选择 MCP 权限。开关、插座及断路器可能控制实际负载。可先用只读验收确认设备和通道。
@@ -46,19 +61,19 @@
 
 ## MCP 客户端
 
-将客户端的 stdio 命令指向同目录 **swift-mcp-matter** 的绝对路径，不加启动参数。以下命令在解压后的目录执行。第一行打印实际路径，第二行仅验协议，第三行连接真机并执行只读验收。
+将客户端的 stdio 命令指向第一行打印的绝对路径，不加启动参数。第二行仅验协议，第三行连接真机并执行只读验收。
 
 ~~~bash
-printf '%s\n' "$PWD/swift-mcp-matter"
+printf '%s\n' "$PWD/.build/release/swift-mcp-matter"
 python3 Scripts/verify.py
-python3 Scripts/verify.py --live --profiles --report matter-check.json
+python3 Scripts/verify.py --live --profiles --report .build/matter-check.json
 ~~~
 
-报告文件名需未被占用。默认检查通过 `--schema-only` 读取本机工具定义，拒绝工具调用。真机验收请使用与运行中的桌面端版本一致的命令行程序。增加 `--controllers` 参数可选查厂商占用数量。启动桌面端后可用 `python3 Scripts/verify.py --multi` 验证并发会话与订阅隔离。`./swift-mcp-matter --inspect-ha 文件.json` 支持独立离线分析。无需 Home Assistant 令牌。
+报告文件名需未被占用。默认检查通过 `--schema-only` 读取本机工具定义，拒绝工具调用。真机验收请使用与运行中的桌面端版本一致的命令行程序。增加 `--controllers` 参数可选查厂商占用数量。启动桌面端后可用 `python3 Scripts/verify.py --multi` 验证并发会话与订阅隔离。`.build/release/swift-mcp-matter --inspect-ha 文件.json` 支持独立离线分析。无需 Home Assistant 令牌。
 
-批量验收可以执行 `python3 Scripts/verify.py --profiles --stability-rounds 3 --interval-seconds 5 --report check.json`。这会新增一条本机稳定性记录，报告按同一序号列出设备检查和每轮采样。
+批量验收可以执行 `python3 Scripts/verify.py --profiles --stability-rounds 3 --interval-seconds 5 --report .build/check.json`。这会新增一条本机稳定性记录，报告按同一序号列出设备检查和每轮采样。
 
-把上面的 `check.json` 或桌面端导出的逐轮 JSON 转成可离线打开的交互报告，运行 `python3 Scripts/stability_report.py check.json report.html`。在浏览器中打开生成的 `report.html`，可按设备切换、拖动轮次、查看峰值和异常明细，也可以打印。使用新的输出路径。
+把上面的 `.build/check.json` 或桌面端导出的逐轮 JSON 转成可离线打开的交互报告，运行 `python3 Scripts/stability_report.py .build/check.json .build/report.html`。在浏览器中打开生成的 `.build/report.html`，可按设备切换、拖动轮次、查看峰值和异常明细，也可以打印。使用新的输出路径。
 
 建议先从 `matter_status`、`list_devices`、`get_device` 和 `preview_target` 开始。只对已确认的设备开放需要的控制工具。门锁、共享权限或实控测试应由客户端另行要求人工确认。
 

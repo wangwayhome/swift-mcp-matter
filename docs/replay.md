@@ -30,21 +30,21 @@ CSV 只接受 UTF-8、单行字段和 `entity_id,state,last_changed` 三列，�
 
 ## Command line
 
-Use the binaries and scripts from the same package. From a source checkout, replace `./swift-mcp-matter` with `.build/release/swift-mcp-matter`. The example sample number, endpoint IDs and entity names are placeholders. Check `list_devices` for the current 1-based device order and confirm the mapping yourself.
+Run `Scripts/build-app.sh release` in the repository root first. Use the CLI and scripts from the same checkout. Keep your input CSV and generated reports private. The example sample number, endpoint IDs and entity names are placeholders. Check `list_devices` for the current 1-based device order and confirm the mapping yourself.
 
 ~~~bash
 umask 077
-python3 Scripts/capture_trace.py --sample 1 --seconds 60 trace.json
-./swift-mcp-matter --trace-summary trace.json
-./swift-mcp-matter --compare-ha-history trace.json 1 temperature_c history.csv sensor.temperature 2000
-./swift-mcp-matter --history-report trace.json history.csv comparison.html \
+python3 Scripts/capture_trace.py --sample 1 --seconds 60 .build/trace.json
+.build/release/swift-mcp-matter --trace-summary .build/trace.json
+.build/release/swift-mcp-matter --compare-ha-history .build/trace.json 1 temperature_c history.csv sensor.temperature 2000
+.build/release/swift-mcp-matter --history-report .build/trace.json history.csv .build/comparison.html \
   1 temperature_c sensor.temperature 2 humidity_percent sensor.humidity
-./swift-mcp-matter --ha-history-reference history.csv sensor.temperature
+.build/release/swift-mcp-matter --ha-history-reference history.csv sensor.temperature
 ~~~
 
 The first command joins the desktop subscription if available. In standalone mode it starts a fresh subscription. `--seconds` adds 0–3,600 seconds of observation before capturing the retained timeline. Existing output files are protected. The other commands work offline. The comparison window defaults to ±2,000 ms and accepts 1–30,000 ms. HTML recomputes each of eight presets separately for up to six distinct mappings. Use a new output path.
 
-Both `--compare-ha-history` and `--history-report` also accept a complete `.matterlog` or a group recording's `device-1` directory in place of `trace.json`. The CSV limit is 8 MiB and 100,000 rows across all entities. A source with a reversed clock can be inspected in an activity report but cannot be compared against HA.
+Both `--compare-ha-history` and `--history-report` also accept a complete `.matterlog` or a group recording's `device-1` directory in place of `.build/trace.json`. The CSV limit is 8 MiB and 100,000 rows across all entities. A source with a reversed clock can be inspected in an activity report but cannot be compared against HA.
 
 ## MCP
 

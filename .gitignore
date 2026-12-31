@@ -8,5 +8,16 @@ xcuserdata/
 .env
 
 dist/
+# Local macOS builds and their archives stay off GitHub.
+/swift-mcp-matter
+/MatterDesk
+Matter-Desk-*-macOS-*/
+*.app/
+*.dSYM/
+*.xcarchive/
+*.dmg
+*.pkg
+*.zip
+*.zip.sha256
 *.matterlog
 __pycache__/

@@ -56,16 +56,21 @@
 
 ## Command line
 
-Use the executable in the unpacked directory. In a checkout use `.build/release/swift-mcp-matter`. Only the watch summary and recording commands need a running desktop (1.1 or later). Choose the current 1-based sample from `list_devices`. The sample and entity below are examples. The recorder runs in the foreground. Use Ctrl-C to drain pending pages and stop, or specify zero seconds to copy only the retained records.
+Run `Scripts/build-app.sh release` from the repository root. The commands below set the CLI path and switch to a private example directory. Use the same shell for each example. Put a copy of your HA export there as `history.csv` before comparing. Choose a location outside `.build/` for recordings you want to keep across clean builds.
+
+Only the watch summary and recording commands need a running desktop (1.1 or later). Choose the current 1-based sample from `list_devices`. The sample and entity below are examples. The recorder runs in the foreground. Use Ctrl-C to drain pending pages and stop, or specify zero seconds to copy only the retained records.
 
 ~~~bash
 umask 077
-./swift-mcp-matter --watch-summary
-./swift-mcp-matter --record-watch 1 3600 session.matterlog
-./swift-mcp-matter --archive-summary session.matterlog
-./swift-mcp-matter --activity-report session.matterlog activity.html
-./swift-mcp-matter --compare-ha-history session.matterlog 1 temperature_c history.csv sensor.temperature
-./swift-mcp-matter --history-report session.matterlog history.csv report.html 1 temperature_c sensor.temperature
+cli="$PWD/.build/release/swift-mcp-matter"
+mkdir -p .build/archive-examples
+cd .build/archive-examples
+"$cli" --watch-summary
+"$cli" --record-watch 1 3600 session.matterlog
+"$cli" --archive-summary session.matterlog
+"$cli" --activity-report session.matterlog activity.html
+"$cli" --compare-ha-history session.matterlog 1 temperature_c history.csv sensor.temperature
+"$cli" --history-report session.matterlog history.csv report.html 1 temperature_c sensor.temperature
 ~~~
 
 ### Multiple devices and rotation
@@ -73,16 +78,16 @@ umask 077
 Use a new directory for each run. Select 1–16 distinct list positions, a duration in seconds (0–259,200) and an optional record count per part (512, 4096, 16384 by default, or 65536). The example saves the first two devices for up to 12 hours. Ctrl-C drains each active recorder. Use zero seconds for a single snapshot. Each device is limited to 262,144 records or 64 MiB across all parts. A stopped or failed device leaves the other recorders running.
 
 ~~~bash
-./swift-mcp-matter --record-group 1,2 43200 overnight 16384
-./swift-mcp-matter --group-summary overnight
-./swift-mcp-matter --group-report overnight activity-by-device.html
-./swift-mcp-matter --archive-summary overnight/device-1
-./swift-mcp-matter --history-report overnight/device-1 history.csv overnight.html 1 temperature_c sensor.temperature
+"$cli" --record-group 1,2 43200 overnight 16384
+"$cli" --group-summary overnight
+"$cli" --group-report overnight activity-by-device.html
+"$cli" --archive-summary overnight/device-1
+"$cli" --history-report overnight/device-1 history.csv overnight.html 1 temperature_c sensor.temperature
 ~~~
 
 Keep the entire directory with its `session.json` index. The directory for one device works as an input wherever a single archive is accepted. A full track keeps baselines, outage episodes and original sequence numbers across parts. Only the final part can be unsealed. Missing or mixed parts are reported per device. The group commands for recording and summary exit nonzero for any incomplete device, including a live snapshot or a capacity stop. Check each row for the reason. Counts exclude unreadable tracks. The offline HTML timeline also excludes clocks that ran backwards.
 
-For independent recordings of **the same watch**, run `./swift-mcp-matter --archive-join new.matterlog first.matterlog second.matterlog`. Select 2–8 sealed recordings with overlapping events, including value changes at two distinct receipt times. The command checks all overlapping fields and writes each sequence once. Adjacent ranges, conflicting events, gaps and separate subscriptions cannot be joined. Verify the source yourself. Matching start times alone do not identify a device.
+For independent recordings of **the same watch**, run `"$cli" --archive-join new.matterlog first.matterlog second.matterlog`. Select 2–8 sealed recordings with overlapping events, including value changes at two distinct receipt times. The command checks all overlapping fields and writes each sequence once. Adjacent ranges, conflicting events, gaps and separate subscriptions cannot be joined. Verify the source yourself. Matching start times alone do not identify a device.
 
 ### Counters and segments
 
@@ -91,8 +96,8 @@ For independent recordings of **the same watch**, run `./swift-mcp-matter --arch
 `--record-watch` accepts 0–86,400 seconds. Keep the desktop running until the command returns. File paths stay local. Recording and report commands require unused output names. To export a replay JSON segment, use the `first_sequence` from `--archive-summary` instead of 1 if earlier records have been evicted.
 
 ~~~bash
-./swift-mcp-matter --archive-extract session.matterlog 1 16384 part.json
-./swift-mcp-matter --trace-summary part.json
+"$cli" --archive-extract session.matterlog 1 16384 part.json
+"$cli" --trace-summary part.json
 ~~~
 
 `--archive-extract` uses an inclusive original sequence number and a limit of 1–16,384. In the portable trace, `evicted` is the offset before this segment and `archiveRange` describes the source recording. In its summary, `evicted` counts only records missing from the beginning of the archive.

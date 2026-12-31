@@ -8,6 +8,8 @@
 
 **Matter Desk 1.3.0** 包含一个 macOS 桌面应用和 36 个 MCP 工具。两者共用系统 `Matter.framework` 和本机独立的 Fabric，在局域网内管理设备。
 
+**仅提供源码和文档。** 请按[快速上手](docs/quick-start.md)在 Mac 上构建，项目不提供预编译应用或安装包。这是独立开发的测试工具，新建控制器使用测试厂商编号 `0xFFF1`。项目不声称已获 Connectivity Standards Alliance 认证或背书。
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
   <img src="docs/screenshots/overview.png" alt="Matter Desk 设备总览，按房间和 MCP 权限筛选设备，查看灯光、温湿度和控制器名额">
@@ -37,7 +39,7 @@
 ### 环境要求
 
 - macOS 15.4 或更高版本
-- Swift 6.2+ / Xcode 26.2+
+- Swift 6.2+ 和含 `Matter.framework` 的 macOS SDK，可使用 Apple Command Line Tools 或 Xcode 26.2+
 - 与 Matter 设备同一局域网
 - 使用 Matter over Thread 设备时，Mac 需要能通过局域网内的 Thread 边界路由器（Thread Border Router）访问设备
 
@@ -70,7 +72,7 @@ python3 Scripts/verify.py --multi --controllers --profiles --report .build/check
 - 在应用中按 ⌘O，或执行 `.build/release/swift-mcp-matter --inspect-ha 设备诊断.json`，可离线查看 HA 导出的单台设备诊断。文件中的节点号不可用于本机控制。选择本机设备并点击「比对实时读数」才会发起网络读取，缓存差异无法证明当前异常。
 - 在「验收中心」查看稳定性曲线和历史报告。导出逐轮 JSON 后，运行 `python3 Scripts/stability_report.py run.json report.html` 即可离线查看交互图表、峰值和异常。在某台设备「基线对比」保存、导入或比较版本清单。`--compare-profiles before.json after.json` 可以离线对比。详见[验收中心使用说明](docs/lab.md)。
 - 设备的 `read_only` 会同时限制桌面与 MCP。取消只读后，桌面可控制，MCP 仍受 `mcp_access` 限制。`read_only` 仅查看，`control` 只允许六种 `set_*`，`full` 还允许原始命令、实控验收、共享和本机移除。新增可控配对默认 `control`，旧版可控记录保留 `full`，仅桌面可以修改。客户端工具白名单仍单独生效。
-- `Scripts/package.sh` 会在 `dist/` 生成当前架构的本机签名应用、命令行、使用说明、校验和与 ZIP。可以把新的输出目录作为第一个参数。更新应用后退出旧版本并重启。
+- 桌面应用采用本机临时签名（ad hoc），未使用 Developer ID，也未做 Apple 公证。`Scripts/package.sh` 仅用于本机打包验证，请将 `dist/` 中的产物留在本机。
 
 ### 接入 Codex
 
@@ -195,6 +197,8 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 
 **Matter Desk 1.3.0** combines a native macOS app and 36 MCP tools. Both use Apple's `Matter.framework` and one local fabric to manage devices over the LAN. [Hardware verification](docs/hardware-verification.md) covers the tested devices and limitations.
 
+**Source and documentation only.** [Build the app on your Mac](#desktop-app-and-verification). This project does not distribute prebuilt apps or installers. It is an independent testing tool that uses test vendor ID `0xFFF1` for new controllers. It claims no certification or endorsement by the Connectivity Standards Alliance.
+
 [View desktop screenshots](docs/screenshots.md) showing device status, light controls, subscription replay, multi-device recording and stability tests with sample data.
 
 [Build](#build) · [Codex](#connect-codex) · [Light control](#control-a-light-with-natural-language) · [Cursor](#use-with-cursor) · [Commissioning](#commission-lan-devices) · [Tools](#mcp-tools)
@@ -217,7 +221,7 @@ Home Assistant 或 Apple Home 已能控制的设备不会自动出现在 `list_d
 ### Requirements
 
 - macOS 15.4 or later
-- Swift 6.2+ / Xcode 26.2+
+- Swift 6.2+ and a macOS SDK with `Matter.framework`, using Apple Command Line Tools or Xcode 26.2+
 - The Mac and Matter devices must be on the same LAN
 - For Matter over Thread, the Mac must be able to reach the device through a Thread Border Router on the LAN
 
@@ -250,7 +254,7 @@ python3 Scripts/verify.py --multi --controllers --profiles --report .build/check
 - Use ⌘O in the app or run `.build/release/swift-mcp-matter --inspect-ha diagnostic.json` for an offline view of a single HA Matter device export. The app can then compare against a manually selected device. A stale cache cannot establish a sync fault.
 - Use 验收中心 for stability charts and recent runs. Run `python3 Scripts/stability_report.py run.json report.html` for an offline interactive chart of an exported run with sample details. Open 基线对比 on a device to save, import or compare capability profiles. `--compare-profiles before.json after.json` runs offline. [Lab examples](docs/lab.md#examples) include MCP arguments and interpretation.
 - The local `read_only` flag restricts both clients and the app. On a writable device, `mcp_access` can keep MCP read-only (`read_only`), allow only the six `set_*` operations (`control`), or also enable generic commands, physical tests, sharing and local removal (`full`). New writable pairings use `control`. Existing writable records retain `full`. Change access in the desktop app. Client tool allowlists still apply.
-- `Scripts/package.sh` writes a locally signed app, CLI, quick start, checksum and ZIP to `dist/` for the current architecture. Pass a new output directory as the first argument for another build. Quit the prior app before switching versions.
+- The build script signs the app ad hoc. It has no Developer ID signature or Apple notarization. Use `Scripts/package.sh` only to verify packaging locally and keep the contents of `dist/` on your Mac.
 
 ### Connect Codex
 

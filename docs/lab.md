@@ -28,12 +28,12 @@
 
 ## Examples
 
-Use the CLI from the unpacked directory. From a source checkout substitute `.build/release/swift-mcp-matter` for `./swift-mcp-matter`. These offline commands do not start a controller.
+After `swift build -c release`, run these examples from the repository root. Replace the input names with paths to your private files. These offline commands do not start a controller.
 
 ~~~sh
-./swift-mcp-matter --compare-profiles before.json after.json
-./swift-mcp-matter --inspect-ha device-diagnostic.json
-./swift-mcp-matter --ha-reference device-diagnostic.json
+.build/release/swift-mcp-matter --compare-profiles before.json after.json
+.build/release/swift-mcp-matter --inspect-ha device-diagnostic.json
+.build/release/swift-mcp-matter --ha-reference device-diagnostic.json
 ~~~
 
 The following examples show tool arguments. Replace `1` with the local ID from `list_devices`. The desktop settings apply to all MCP clients on this Mac. `read_only` overrides `mcp_access`. Device permissions do not restrict other controllers on their own fabrics.
@@ -53,6 +53,6 @@ Keep the initiating MCP connection open when using standalone mode. Only one sta
 
 For HA comparisons, pass the compact JSON as a string using your client's JSON encoder. Keep the original file local. The compact data and comparison report still contain device readings. A matching model cannot establish physical identity. Compare both platforms' live views before drawing conclusions about synchronization.
 
-To check a complete build, run `python3 Scripts/verify.py --live --controllers --profiles --report check.json`. Use a new report path every time. Add `--multi` with the desktop open to exercise concurrent clients and subscription isolation. Add `--stability-rounds 3 --interval-seconds 5` for three additional samples per device and one local history entry. Ctrl+C requests cancellation of this script’s own active run. This script never saves a baseline or sends a control command.
+To check a complete build, run `python3 Scripts/verify.py --live --controllers --profiles --report .build/check.json`. Use a new report path every time. Add `--multi` with the desktop open to exercise concurrent clients and subscription isolation. Add `--stability-rounds 3 --interval-seconds 5` for three additional samples per device and one local history entry. Ctrl+C requests cancellation of this script’s own active run. This script never saves a baseline or sends a control command.
 
-Use `python3 Scripts/stability_report.py check.json report.html` to render a portable, self-contained chart. Input must include individual samples. The script verifies the statistics and omits device names, identifiers, and raw sensor readings. Open the output in a browser with JavaScript enabled.
+Use `python3 Scripts/stability_report.py .build/check.json .build/report.html` to render a portable, self-contained chart. Input must include individual samples. The script verifies the statistics and omits device names, identifiers, and raw sensor readings. Open the output in a browser with JavaScript enabled.
