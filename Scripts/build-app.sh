@@ -2,10 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 config="${1:-release}"
-case "$config" in debug|release) ;; *) echo "Usage: $0 [debug|release]" >&2; exit 2 ;; esac
+case "$config" in debug|release) ;; *) echo "Usage: $0 [debug|release] [output-dir]" >&2; exit 2 ;; esac
 swift build -c "$config" --disable-automatic-resolution
 binary="$(swift build -c "$config" --show-bin-path)/swift-mcp-matter"
-app=".build/$config/Matter Desk.app"
+output="${2:-.build/$config}"
+app="$output/Matter Desk.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp Sources/swift-mcp-matter/Info.plist "$app/Contents/Info.plist"
 plutil -replace CFBundleName -string 'Matter Desk' "$app/Contents/Info.plist"
@@ -22,10 +23,10 @@ for lang in en zh-Hans ja; do
     mkdir -p "$app/Contents/Resources/$lang.lproj"
     install -m 644 "$strings" "$app/Contents/Resources/$lang.lproj/"
 done
-iconset=".build/$config/MatterDesk.iconset"
+iconset="$output/MatterDesk.iconset"
 swift Scripts/AppIcon.swift "$iconset"
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 install -m 755 "$binary" "$app/Contents/MacOS/MatterDesk"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
-echo "$PWD/$app"
+echo "$(cd "$output" && pwd)/Matter Desk.app"

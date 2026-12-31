@@ -1,0 +1,56 @@
+# Matter Desk v@VERSION@
+
+**macOS @MINIMUM@+ · `@ARCH@` · @SIGNING@**
+
+`@ZIP@`
+
+SHA-256 `@SHA256@`
+
+```sh
+shasum -a 256 -c @ZIP@.sha256
+```
+
+## English
+
+- Record up to 16 Matter devices at once, replay across files and compare activity on one timeline.
+- Switch between English, Simplified Chinese and Japanese in **Matter Desk → Language**.
+
+Download the ZIP and its `.sha256` file to the same folder. In that folder, run the command above and check for `OK`. Unzip and drag `Matter Desk.app` to Applications. For MCP, keep the separate `swift-mcp-matter` CLI and use its absolute path in your client.
+<!-- unnotarized -->
+
+**Unnotarized.** Only proceed if you trust the source and the checksum matches. If macOS blocks the first launch, choose [System Settings → Privacy & Security → Open Anyway](https://support.apple.com/en-us/102445). Alternatively, run `xattr -cr "/Applications/Matter Desk.app"` in Terminal to clear the app’s extended attributes, then reopen it.
+<!-- end -->
+<!-- notarized -->
+
+Signed with Developer ID and notarized by Apple.
+<!-- end -->
+
+## 简体中文
+
+- 同时录制最多 16 台 Matter 设备，跨分卷回放，在同一条时间轴上对照设备活动。
+- 在 **Matter Desk → Language** 中切换英语、简体中文和日语。
+
+将 ZIP 和对应的 `.sha256` 文件下载到同一目录，在该目录运行上方命令，确认结果为 `OK`。解压后把 `Matter Desk.app` 拖到「应用程序」。使用 MCP 时，请保留独立的 `swift-mcp-matter`，并在客户端填写它的绝对路径。
+<!-- unnotarized -->
+
+**此版本未经 Apple 公证。** 仅在信任来源且校验通过后继续。如果首次打开受阻，请前往[系统设置 → 隐私与安全性 → 仍要打开](https://support.apple.com/zh-cn/102445)。也可以在终端运行 `xattr -cr "/Applications/Matter Desk.app"` 清除该应用的扩展属性，再重新打开。
+<!-- end -->
+<!-- notarized -->
+
+此版本已使用 Developer ID 签名并通过 Apple 公证。
+<!-- end -->
+
+## 日本語
+
+- 最大 16 台の Matter デバイスを同時に記録できます。分割されたファイルを続けて再生し、各機器の動きを同じタイムラインで比較できます。
+- **Matter Desk → Language** から英語、簡体字中国語、日本語を切り替えられます。
+
+ZIP と対応する `.sha256` ファイルを同じフォルダにダウンロードします。そのフォルダで冒頭のコマンドを実行し、`OK` と表示されたら ZIP を展開します。`Matter Desk.app` を「アプリケーション」にドラッグします。MCP を使う場合は、同梱の `swift-mcp-matter` を保存し、その絶対パスをクライアントに設定してください。
+<!-- unnotarized -->
+
+**このビルドは Apple の公証を受けていません。** 入手元を信頼でき、チェックサムが一致した場合のみ続行してください。初回起動がブロックされた場合は、[システム設定 → プライバシーとセキュリティ → このまま開く](https://support.apple.com/ja-jp/102445) を選びます。または、ターミナルで `xattr -cr "/Applications/Matter Desk.app"` を実行してアプリの拡張属性を消去し、もう一度開いてください。
+<!-- end -->
+<!-- notarized -->
+
+このビルドは Developer ID で署名され、Apple の公証を受けています。
+<!-- end -->

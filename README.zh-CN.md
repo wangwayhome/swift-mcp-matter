@@ -4,7 +4,7 @@
 
 **Matter Desk 1.3.0** 包含原生 macOS 应用和本地 MCP 服务。你可以查看 Matter 设备、回放传感器读数，或通过 Codex 和 Cursor 控制灯光。桌面端与全部 36 个 MCP 工具共用基于 Apple `Matter.framework` 的本机控制器。
 
-[40 秒演示](#演示视频) · [从源码构建](#构建) · [配对设备](#配对局域网设备) · [接入 Codex](#接入-codex) · [接入 Cursor](#接入-cursor) · [MCP 工具](#mcp-工具)
+[40 秒演示](#演示视频) · [直接下载](#直接下载) · [从源码构建](#构建) · [配对设备](#配对局域网设备) · [接入 Codex](#接入-codex) · [接入 Cursor](#接入-cursor) · [MCP 工具](#mcp-工具)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/zh-CN/overview-dark.png">
@@ -13,7 +13,17 @@
 
 *简体中文设备总览，使用演示数据。* [浅色原图](docs/screenshots/zh-CN/overview.png) · [深色原图](docs/screenshots/zh-CN/overview-dark.png) · [查看全部五个视图 →](docs/screenshots.zh-CN.md)
 
-**仅提供源码和文档。** 请按[快速上手](docs/quick-start.md)在 Mac 上构建，项目不提供预编译应用或安装包。这是独立开发的测试工具，新建控制器使用测试厂商编号 `0xFFF1`。项目不声称已获 Connectivity Standards Alliance 认证或背书。
+Matter Desk 是独立开发的测试工具，新建控制器使用测试厂商编号 `0xFFF1`。项目不声称已获 Connectivity Standards Alliance 认证或背书。
+
+## 直接下载
+
+**Apple 芯片（arm64）· macOS 15.4 及以上 · 临时签名（ad-hoc），未经 Apple 公证**
+
+1. 从 [GitHub Releases](https://github.com/wangwayhome/swift-mcp-matter/releases) 下载 `Matter-Desk-v1.3.0-macos-arm64.zip` 和对应的 `.sha256` 文件。如暂未提供 ZIP，可按[快速上手](docs/quick-start.md)从源码构建。
+2. 在下载目录运行 `shasum -a 256 -c Matter-Desk-v1.3.0-macos-arm64.zip.sha256`。仅在信任来源且结果为 `OK` 时继续。
+3. 解压后将 `Matter Desk.app` 拖到「应用程序」。如果首次打开受阻，请前往[系统设置 → 隐私与安全性 → 仍要打开](https://support.apple.com/zh-cn/102445)。也可以在终端运行 `xattr -cr "/Applications/Matter Desk.app"` 清除该应用的扩展属性，再重新打开。
+
+如需使用 MCP，请把独立命令行程序 `swift-mcp-matter` 放在固定位置，在该目录运行 `./swift-mcp-matter --version`。如遇拦截，请在「隐私与安全性」中单独放行。用它的绝对路径替换下文示例中的 `.build/release/swift-mcp-matter`。
 
 ## 构建
 
@@ -30,6 +40,8 @@ printf '%s\n' "$PWD/.build/release/swift-mcp-matter"
 首次启动默认为英语。在侧栏底部的 **Language** 或菜单栏的 **Matter Desk → Language** 中可选择 **English**、**简体中文** 或 **日本語**。切换后立即生效，下次启动沿用上次的选择。设备和房间名称保持原样。
 
 如果只需要命令行程序，运行 `swift build -c release` 即可。更新源码后请重新构建并重启客户端。
+
+**本地打包。** 运行 `Scripts/package-release.sh` 构建并验证 ZIP，同时在 `.build/release-dist/` 生成 SHA-256 校验文件和三语发布说明。默认使用临时签名。设置 `SIGN_IDENTITY` 可改用 Developer ID 签名，同时设置 `NOTARY_PROFILE` 会使用对应的钥匙串配置将 ZIP 提交给 Apple 公证。GitHub Release 需手动发布。`Scripts/package.sh` 在 `dist/` 生成的验收包请留在本机。
 
 首次启动时，请允许 macOS 的本地网络访问请求。Mac 和设备需要在同一局域网内。Matter over Thread 设备还需要局域网内可达的 Thread 边界路由器。
 
@@ -83,13 +95,12 @@ python3 Scripts/verify.py --multi --controllers --profiles --report .build/check
 - 在应用中按 ⌘O，或执行 `.build/release/swift-mcp-matter --inspect-ha 设备诊断.json`，可离线查看 HA 导出的单台设备诊断。文件中的节点号不可用于本机控制。选择本机设备并点击「比对实时读数」才会发起网络读取，缓存差异无法证明当前异常。
 - 在「验收中心」查看稳定性曲线和历史报告。导出逐轮 JSON 后，运行 `python3 Scripts/stability_report.py run.json report.html` 即可离线查看交互图表、峰值和异常。在某台设备「基线对比」保存、导入或比较版本清单。`--compare-profiles before.json after.json` 可以离线对比。详见[验收中心使用说明](docs/lab.md)。
 - 设备的 `read_only` 会同时限制桌面与 MCP。取消只读后，桌面可控制，MCP 仍受 `mcp_access` 限制。`read_only` 仅查看，`control` 只允许六种 `set_*`，`full` 还允许原始命令、实控验收、共享和本机移除。新增可控配对默认 `control`，旧版可控记录保留 `full`，仅桌面可以修改。客户端工具白名单仍单独生效。
-- 桌面应用采用本机临时签名（ad hoc），未使用 Developer ID，也未做 Apple 公证。`Scripts/package.sh` 仅用于本机打包验证，请将 `dist/` 中的产物留在本机。
 
 ## 接入 Codex
 
 **已通过真机验证。** Codex 通过本地 MCP 服务控制了一盏 Matter over Thread 灯，开灯和关灯后都读回了对应状态。Home Assistant 通过 Multi-Admin 连接到同一盏灯，也记录了这两次变化。
 
-在 Mac 上用 [Codex CLI](https://developers.openai.com/codex/mcp) 可以直接启动本地程序。把以下配置加入 `~/.codex/config.toml`，用上一步打印的路径替换 `command`。如已有同名配置，请编辑原来的段落。
+在 Mac 上用 [Codex CLI](https://developers.openai.com/codex/mcp) 可以直接启动本地程序。把以下配置加入 `~/.codex/config.toml`，用 `swift-mcp-matter` 的绝对路径替换 `command`。如已有同名配置，请编辑原来的段落。
 
 ```toml
 [mcp_servers.matter]

@@ -1,6 +1,6 @@
 # Matter Desk 1.3.0
 
-项目只公开源码和文档。桌面端和命令行共享同一个本地 Matter 控制器。新建控制器使用测试厂商编号 `0xFFF1`，用于开发和测试。
+可按[直接下载](https://github.com/wangwayhome/swift-mcp-matter/blob/main/README.zh-CN.md#直接下载)安装未公证的预编译包，或按下文从源码构建。桌面端和命令行共享同一个本地 Matter 控制器。新建控制器使用测试厂商编号 `0xFFF1`，用于开发和测试。
 
 ## 从源码构建
 

@@ -4,7 +4,7 @@
 
 **Matter Desk 1.3.0** is a native macOS app and a local Model Context Protocol (MCP) server. Inspect Matter devices, replay sensor readings and control a light from Codex or Cursor. The app and all 36 MCP tools share one local controller built on Apple’s `Matter.framework`.
 
-[40-second demo](#video-demo) · [Build from source](#build) · [Pair a device](#commission-lan-devices) · [Codex](#connect-codex) · [Cursor](#use-with-cursor) · [MCP tools](#mcp-tools)
+[40-second demo](#video-demo) · [Download Prebuilt](#download-prebuilt) · [Build from source](#build) · [Pair a device](#commission-lan-devices) · [Codex](#connect-codex) · [Cursor](#use-with-cursor) · [MCP tools](#mcp-tools)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
@@ -13,7 +13,17 @@
 
 *Device Overview in English with sample data.* [Light mode](docs/screenshots/overview.png) · [Dark mode](docs/screenshots/overview-dark.png) · [All five views →](docs/screenshots.md)
 
-**Source and documentation only.** Build on your Mac. This independent testing project does not distribute prebuilt apps or installers. New controllers use test vendor ID `0xFFF1`. The project claims no certification or endorsement by the Connectivity Standards Alliance.
+Matter Desk is an independent testing tool. New controllers use test vendor ID `0xFFF1`. The project claims no certification or endorsement by the Connectivity Standards Alliance.
+
+## Download Prebuilt
+
+**Apple silicon (arm64) · macOS 15.4+ · Ad-hoc signed and unnotarized** · [简体中文](README.zh-CN.md#直接下载) · [日本語](README.ja.md#ビルド済みアプリのダウンロード)
+
+1. Download `Matter-Desk-v1.3.0-macos-arm64.zip` and its `.sha256` file from [GitHub Releases](https://github.com/wangwayhome/swift-mcp-matter/releases). If the ZIP is unavailable, [build from source](#build).
+2. In the download folder, run `shasum -a 256 -c Matter-Desk-v1.3.0-macos-arm64.zip.sha256`. Only proceed if you trust the source and see `OK`.
+3. Unzip and drag `Matter Desk.app` to Applications. If macOS blocks the first launch, choose [System Settings → Privacy & Security → Open Anyway](https://support.apple.com/en-us/102445). Alternatively, run `xattr -cr "/Applications/Matter Desk.app"` in Terminal to clear the app’s extended attributes, then reopen it.
+
+For MCP, keep the separate `swift-mcp-matter` CLI in a stable location. Run `./swift-mcp-matter --version` from that folder. If macOS blocks the CLI, approve it separately in Privacy & Security. Use its absolute path in place of `.build/release/swift-mcp-matter` in the examples below.
 
 ## Build
 
@@ -29,7 +39,9 @@ printf '%s\n' "$PWD/.build/release/swift-mcp-matter"
 
 Matter Desk starts in English. Choose **English**, **简体中文** or **日本語** from **Language** at the bottom of the sidebar or from **Matter Desk → Language** in the menu bar. Changes take effect immediately and persist across launches. Device and room names stay as entered.
 
-For the CLI alone, run `swift build -c release`. Rebuild and restart your client after updating the source. The app uses an ad hoc signature, with no Developer ID signature or Apple notarization. `Scripts/package.sh` is for local verification only. Keep `dist/` private.
+For the CLI alone, run `swift build -c release`. Rebuild and restart your client after updating the source.
+
+**Packaging.** Run `Scripts/package-release.sh` to build and verify the ZIP and generate its SHA-256 file and trilingual release notes in `.build/release-dist/`. The default is ad-hoc signing. Set `SIGN_IDENTITY` for Developer ID signing. Also setting `NOTARY_PROFILE` submits the ZIP to Apple using that keychain profile. Publish manually. Keep the `Scripts/package.sh` verification kit in `dist/` private.
 
 Grant local network access when prompted. Your Mac must be on the same LAN as the devices. Matter over Thread also requires a reachable Thread Border Router.
 
@@ -85,7 +97,7 @@ The default protocol check uses `--schema-only`. Use `--live` to read paired dev
 
 **Hardware test.** Codex used the local MCP server to turn a Matter over Thread light on and off and read back its state after each command. Home Assistant, paired with the same bulb via Multi-Admin, recorded both changes.
 
-[Codex CLI](https://developers.openai.com/codex/mcp) can start the server directly on your Mac. Add the following section to `~/.codex/config.toml`, replacing `command` with the path printed above. Edit the existing section if present.
+[Codex CLI](https://developers.openai.com/codex/mcp) can start the server directly on your Mac. Add the following section to `~/.codex/config.toml`, replacing `command` with the absolute path to your `swift-mcp-matter` executable. Edit the existing section if present.
 
 ```toml
 [mcp_servers.matter]

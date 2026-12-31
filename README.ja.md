@@ -4,7 +4,7 @@
 
 **Matter Desk 1.3.0** は、Mac から Matter デバイスを操作するためのネイティブアプリとローカル MCP サーバーです。センサーの履歴をたどったり、Codex や Cursor から照明を操作したりできます。アプリと 36 個の MCP ツールは、Apple の `Matter.framework` を使った同じコントローラを共有します。
 
-[40秒のデモ](#デモ動画) · [ビルド](#ビルド) · [ペアリング](#デバイスのペアリング) · [Codex](#codex-との接続) · [Cursor](#cursor-との接続) · [MCP ツール](#mcp-ツール)
+[40秒のデモ](#デモ動画) · [ダウンロード](#ビルド済みアプリのダウンロード) · [ビルド](#ビルド) · [ペアリング](#デバイスのペアリング) · [Codex](#codex-との接続) · [Cursor](#cursor-との接続) · [MCP ツール](#mcp-ツール)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ja/overview-dark.png">
@@ -13,7 +13,17 @@
 
 *日本語のデバイス一覧（サンプルデータ）*　[ライトモード](docs/screenshots/ja/overview.png) · [ダークモード](docs/screenshots/ja/overview-dark.png) · [5 つの画面を見る →](docs/screenshots.ja.md)
 
-**公開しているのはソースコードとドキュメントのみです。** ビルド済みのアプリやインストーラは配布していません。このプロジェクトは独立した検証用ツールです。新しいコントローラはテスト用ベンダー ID `0xFFF1` を使用します。Connectivity Standards Alliance の認証や推奨を受けているとは表明していません。
+Matter Desk は独立した検証用ツールです。新しいコントローラはテスト用ベンダー ID `0xFFF1` を使用します。Connectivity Standards Alliance の認証や推奨を受けているとは表明していません。
+
+## ビルド済みアプリのダウンロード
+
+**Apple シリコン（arm64）· macOS 15.4 以降 · アドホック署名済み、Apple の公証なし**
+
+1. [GitHub Releases](https://github.com/wangwayhome/swift-mcp-matter/releases) から `Matter-Desk-v1.3.0-macos-arm64.zip` と対応する `.sha256` ファイルをダウンロードします。ZIP がない場合は[ソースからビルド](#ビルド)できます。
+2. ダウンロード先のフォルダで `shasum -a 256 -c Matter-Desk-v1.3.0-macos-arm64.zip.sha256` を実行します。入手元を信頼でき、`OK` と表示された場合のみ続行してください。
+3. ZIP を展開し、`Matter Desk.app` を「アプリケーション」にドラッグします。初回起動がブロックされた場合は、[システム設定 → プライバシーとセキュリティ → このまま開く](https://support.apple.com/ja-jp/102445) を選びます。または、ターミナルで `xattr -cr "/Applications/Matter Desk.app"` を実行してアプリの拡張属性を消去し、もう一度開いてください。
+
+MCP を使う場合は、同梱の CLI `swift-mcp-matter` を固定の場所に保存し、そのフォルダで `./swift-mcp-matter --version` を実行します。起動がブロックされた場合は「プライバシーとセキュリティ」で CLI を個別に許可します。以下の例の `.build/release/swift-mcp-matter` を CLI の絶対パスに置き換えてください。
 
 ## ビルド
 
@@ -29,7 +39,9 @@ printf '%s\n' "$PWD/.build/release/swift-mcp-matter"
 
 初回起動時の表示言語は英語です。サイドバー下部の **Language** またはメニューバーの **Matter Desk → Language** から **English**、**简体中文**、**日本語** を選べます。変更はすぐに反映され、次回も同じ言語で起動します。デバイス名と部屋名は入力したまま表示されます。
 
-CLI だけを使う場合は `swift build -c release` を実行します。ソースを更新したら、再ビルドしてクライアントを再起動してください。アプリはアドホック署名を使用します。Developer ID 署名と Apple の公証はありません。`Scripts/package.sh` はローカルでの検証用です。`dist/` の内容は公開しないでください。
+CLI だけを使う場合は `swift build -c release` を実行します。ソースを更新したら、再ビルドしてクライアントを再起動してください。
+
+**配布用のパッケージ作成**　`Scripts/package-release.sh` は ZIP を作成・検証し、SHA-256 ファイルと 3 言語のリリースノートを合わせて `.build/release-dist/` に保存します。既定ではアドホック署名を使います。`SIGN_IDENTITY` を指定すると Developer ID で署名し、さらに `NOTARY_PROFILE` を指定すると、対応するキーチェーンのプロファイルを使って ZIP を Apple に公証申請します。GitHub Releases への公開は手動です。`Scripts/package.sh` が `dist/` に作成する検証用パッケージは公開しないでください。
 
 macOS から確認を求められたら、ローカルネットワークへのアクセスを許可します。Mac とデバイスは同じ LAN に接続します。Matter over Thread を使う場合は、LAN から到達できる Thread ボーダールーターも必要です。
 
@@ -85,7 +97,7 @@ python3 Scripts/verify.py --multi --controllers --profiles --report .build/check
 
 **実機での確認**　Codex からローカル MCP サーバー経由で Matter over Thread の照明を点灯・消灯し、操作ごとに状態を読み取りました。同じ照明を Multi-Admin で共有している Home Assistant にも両方の変化が記録されました。
 
-[Codex CLI](https://developers.openai.com/codex/mcp) から Mac 上のサーバーを起動できます。`~/.codex/config.toml` に次の設定を追加し、`command` をビルド時に表示された絶対パスに置き換えます。すでに同じセクションがある場合は、その内容を編集してください。
+[Codex CLI](https://developers.openai.com/codex/mcp) から Mac 上のサーバーを起動できます。`~/.codex/config.toml` に次の設定を追加し、`command` を `swift-mcp-matter` の絶対パスに置き換えます。すでに同じセクションがある場合は、その内容を編集してください。
 
 ~~~toml
 [mcp_servers.matter]
